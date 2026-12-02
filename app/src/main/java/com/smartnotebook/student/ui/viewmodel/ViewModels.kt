@@ -1,0 +1,330 @@
+package com.smartnotebook.student.ui.viewmodel
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.smartnotebook.student.data.datastore.AppLanguage
+import com.smartnotebook.student.data.datastore.SettingsDataStore
+import com.smartnotebook.student.data.datastore.ThemeMode
+import com.smartnotebook.student.data.datastore.UserSettings
+import com.smartnotebook.student.data.local.dao.SubjectWithCount
+import com.smartnotebook.student.data.local.entity.NotebookEntity
+import com.smartnotebook.student.data.local.entity.PageEntity
+import com.smartnotebook.student.data.local.entity.PdfFileEntity
+import com.smartnotebook.student.data.local.entity.QuickNoteEntity
+import com.smartnotebook.student.data.local.entity.SubjectEntity
+import com.smartnotebook.student.data.local.entity.VideoItemEntity
+import com.smartnotebook.student.data.repository.GlobalSearchResults
+import com.smartnotebook.student.data.repository.NotebookRepository
+import com.smartnotebook.student.ui.canvas.InkStroke
+import com.smartnotebook.student.ui.canvas.PageTemplate
+import com.smartnotebook.student.ui.canvas.TextAnnotation
+import com.smartnotebook.student.util.NoteReminderWorker
+import com.smartnotebook.student.util.PdfAndBackupExporter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import javax.inject.Inject
+
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val repository: NotebookRepository,
+    private val settingsDataStore: SettingsDataStore
+) : ViewModel() {
+
+    val subjects: StateFlow<List<SubjectWithCount>> =
+        repository.observeSubjectsWithCount()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val totalPages: StateFlow<Int> =
+        repository.observeTotalPageCount()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val settings: StateFlow<UserSettings> =
+        settingsDataStore.settingsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow(GlobalSearchResults())
+    val searchResults = _searchResults.asStateFlow()
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        viewModelScope.launch {
+            _searchResults.value = repository.searchAll(query)
+        }
+    }
+
+    fun addSubject(name: String, color: Long, icon: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.createSubject(name.trim(), color, icon)
+        }
+    }
+
+    fun deleteSubject(subjectId: Long, name: String, color: Long, icon: String, createdAt: Long) {
+        viewModelScope.launch {
+            repository.deleteSubject(
+                SubjectEntity(id = subjectId, name = name, color = color, icon = icon, createdAt = createdAt)
+            )
+        }
+    }
+}
+
+@HiltViewModel
+class SubjectViewModel @Inject constructor(
+    private val repository: NotebookRepository,
+    savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    val subjectId: Long = savedStateHandle.get<Long>("subjectId") ?: 1L
+
+    val subject: StateFlow<SubjectEntity?> =
+        repository.observeSubject(subjectId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val pdfs: StateFlow<List<PdfFileEntity>> =
+        repository.observePdfs(subjectId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val videos: StateFlow<List<VideoItemEntity>> =
+        repository.observeVideos(subjectId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notebooks: StateFlow<List<NotebookEntity>> =
+        repository.observeNotebooks(subjectId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val quickNotes: StateFlow<List<QuickNoteEntity>> =
+        repository.observeQuickNotes(subjectId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun importPdf(name: String, uri: String) {
+        viewModelScope.launch { repository.addPdf(subjectId, name, uri) }
+    }
+
+    fun deletePdf(pdf: PdfFileEntity) {
+        viewModelScope.launch { repository.deletePdf(pdf) }
+    }
+
+    fun addYouTubeVideo(url: String, title: String, playlist: String) {
+        viewModelScope.launch { repository.addYouTubeVideo(subjectId, url, title, playlist) }
+    }
+
+    fun addLocalVideo(uri: String, title: String, playlist: String) {
+        viewModelScope.launch { repository.addLocalVideo(subjectId, uri, title, playlist) }
+    }
+
+    fun deleteVideo(video: VideoItemEntity) {
+        viewModelScope.launch { repository.deleteVideo(video) }
+    }
+
+    fun createNotebook(name: String, coverColor: Long, template: PageTemplate) {
+        viewModelScope.launch {
+            repository.createNotebook(subjectId, name.ifBlank { "دفتر جديد" }, coverColor, template.name)
+        }
+    }
+
+    fun deleteNotebook(notebook: NotebookEntity) {
+        viewModelScope.launch { repository.deleteNotebook(notebook) }
+    }
+
+    fun addQuickNote(context: Context, content: String, color: Long, reminderDelayMinutes: Long?) {
+        if (content.isBlank()) return
+        viewModelScope.launch {
+            val reminderAt = reminderDelayMinutes?.let { System.currentTimeMillis() + it * 60_000L }
+            repository.addQuickNote(subjectId, content, color, isPinned = false, reminderTime = reminderAt)
+            if (reminderDelayMinutes != null && reminderDelayMinutes > 0) {
+                NoteReminderWorker.schedule(context, "تذكير: دفتر الطالب الذكي", content.take(80), reminderDelayMinutes)
+            }
+        }
+    }
+
+    fun togglePinNote(note: QuickNoteEntity) {
+        viewModelScope.launch { repository.updateQuickNote(note.copy(isPinned = !note.isPinned)) }
+    }
+
+    fun deleteQuickNote(note: QuickNoteEntity) {
+        viewModelScope.launch { repository.deleteQuickNote(note) }
+    }
+}
+
+@HiltViewModel
+class NotebookEditorViewModel @Inject constructor(
+    private val repository: NotebookRepository,
+    private val settingsDataStore: SettingsDataStore,
+    savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    private val json = Json { ignoreUnknownKeys = true }
+    val notebookId: Long = savedStateHandle.get<Long>("notebookId") ?: 1L
+
+    val notebook: StateFlow<NotebookEntity?> =
+        repository.observeNotebook(notebookId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val pages: StateFlow<List<PageEntity>> =
+        repository.observePages(notebookId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settings: StateFlow<UserSettings> =
+        settingsDataStore.settingsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    private val undoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+    private val redoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+
+    fun decodeStrokes(page: PageEntity): List<InkStroke> =
+        runCatching { json.decodeFromString<List<InkStroke>>(page.canvasData) }.getOrDefault(emptyList())
+
+    fun decodeTexts(page: PageEntity): List<TextAnnotation> =
+        runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
+
+    fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
+        val current = decodeStrokes(page)
+        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(current)
+        redoStack[page.id]?.clear()
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(newStrokes)))
+        }
+    }
+
+    fun undo(page: PageEntity) {
+        val stack = undoStack[page.id] ?: return
+        if (stack.isEmpty()) return
+        val prev = stack.removeLast()
+        redoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(prev)))
+        }
+    }
+
+    fun redo(page: PageEntity) {
+        val stack = redoStack[page.id] ?: return
+        if (stack.isEmpty()) return
+        val next = stack.removeLast()
+        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(next)))
+        }
+    }
+
+    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        viewModelScope.launch {
+            repository.updatePage(page.copy(textData = json.encodeToString(texts)))
+        }
+    }
+
+    fun changePageTemplate(page: PageEntity, template: PageTemplate) {
+        viewModelScope.launch {
+            repository.updatePage(page.copy(templateType = template.name))
+        }
+    }
+
+    fun addNewPage(template: PageTemplate = PageTemplate.RULED) {
+        viewModelScope.launch { repository.addPage(notebookId, template.name) }
+    }
+
+    fun deletePage(page: PageEntity) {
+        viewModelScope.launch { repository.deletePage(page) }
+    }
+
+    fun reorderPages(reordered: List<PageEntity>) {
+        viewModelScope.launch { repository.reorderPages(reordered) }
+    }
+}
+
+@HiltViewModel
+class PdfViewerViewModel @Inject constructor(
+    private val repository: NotebookRepository,
+    savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    val pdfId: Long = savedStateHandle.get<Long>("pdfId") ?: 1L
+
+    val pdfFile: StateFlow<PdfFileEntity?> =
+        repository.observePdf(pdfId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun saveLastPage(page: Int) {
+        viewModelScope.launch { repository.savePdfLastPage(pdfId, page) }
+    }
+
+    fun saveBookmarks(bookmarksJson: String) {
+        viewModelScope.launch { repository.savePdfBookmarks(pdfId, bookmarksJson) }
+    }
+
+    fun saveAnnotations(annotationsJson: String) {
+        viewModelScope.launch { repository.savePdfAnnotations(pdfId, annotationsJson) }
+    }
+}
+
+@HiltViewModel
+class VideoPlayerViewModel @Inject constructor(
+    private val repository: NotebookRepository,
+    savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    val videoId: Long = savedStateHandle.get<Long>("videoId") ?: 1L
+
+    val video: StateFlow<VideoItemEntity?> =
+        repository.observeVideo(videoId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun savePosition(positionMs: Long) {
+        viewModelScope.launch { repository.saveVideoPosition(videoId, positionMs) }
+    }
+}
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val settingsDataStore: SettingsDataStore,
+    private val repository: NotebookRepository
+) : ViewModel() {
+
+    val settings: StateFlow<UserSettings> =
+        settingsDataStore.settingsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    val totalPages: StateFlow<Int> =
+        repository.observeTotalPageCount()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsDataStore.setThemeMode(mode) }
+    fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicColor(enabled) }
+    fun setLanguage(language: AppLanguage) = viewModelScope.launch { settingsDataStore.setLanguage(language) }
+    fun setPalmRejection(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setPalmRejection(enabled) }
+    fun setPressureSensitivity(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setPressureSensitivity(enabled) }
+    fun setStylusButtonEraser(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setStylusButtonEraser(enabled) }
+    fun setAppLock(enabled: Boolean, pin: String = "") = viewModelScope.launch { settingsDataStore.setAppLock(enabled, pin) }
+
+    fun exportBackupZip(context: Context, uri: Uri, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                val payload = repository.exportBackupPayload()
+                PdfAndBackupExporter.writeBackupZip(context, payload, uri)
+            }.isSuccess
+            onComplete(ok)
+        }
+    }
+
+    fun restoreBackupZip(context: Context, uri: Uri, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                val payload = PdfAndBackupExporter.readBackupZip(context, uri)
+                if (payload != null) repository.restoreBackupPayload(payload)
+            }.isSuccess
+            onComplete(ok)
+        }
+    }
+}

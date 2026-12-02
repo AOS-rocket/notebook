@@ -1,0 +1,325 @@
+package com.smartnotebook.student.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smartnotebook.student.ui.canvas.NotebookPalette
+import com.smartnotebook.student.ui.canvas.PageTemplate
+import com.smartnotebook.student.ui.canvas.PenTool
+import com.smartnotebook.student.ui.canvas.StylusDrawingCanvas
+import com.smartnotebook.student.ui.canvas.TextAnnotation
+import com.smartnotebook.student.ui.theme.SmartNotebookTheme
+import com.smartnotebook.student.ui.viewmodel.NotebookEditorViewModel
+import com.smartnotebook.student.util.PdfAndBackupExporter
+import java.util.UUID
+
+// محرر الدفتر اللانهائي المتكامل لقلم Xiaomi Smart Pen: طبقة نص + طبقة رسم + 7 قوالب + تصدير PDF/PNG
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotebookEditorScreen(
+    onBack: () -> Unit,
+    viewModel: NotebookEditorViewModel = hiltViewModel()
+) {
+    val context = LocalContext.current
+    val notebook by viewModel.notebook.collectAsStateWithLifecycle()
+    val pages by viewModel.pages.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    var currentPageIdx by remember { mutableIntStateOf(0) }
+    var activeTool by remember { mutableStateOf(PenTool.PEN) }
+    var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
+    var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize) }
+    var isTextLayerActive by remember { mutableStateOf(false) }
+    var isPageLocked by remember { mutableStateOf(false) }
+    var showTemplateMenu by remember { mutableStateOf(false) }
+
+    val safeIndex = currentPageIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val currentPage = pages.getOrNull(safeIndex)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text("${notebook?.name ?: "الدفتر"} · صفحة ${safeIndex + 1}/${pages.size.coerceAtLeast(1)}")
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    }
+                },
+                actions = {
+                    currentPage?.let { page ->
+                        IconButton(onClick = { viewModel.undo(page) }) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "تراجع")
+                        }
+                        IconButton(onClick = { viewModel.redo(page) }) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "إعادة")
+                        }
+                        Box {
+                            IconButton(onClick = { showTemplateMenu = true }) {
+                                Icon(Icons.Default.GridOn, contentDescription = "قالب الصفحة")
+                            }
+                            DropdownMenu(
+                                expanded = showTemplateMenu,
+                                onDismissRequest = { showTemplateMenu = false }
+                            ) {
+                                PageTemplate.entries.forEach { tpl ->
+                                    DropdownMenuItem(
+                                        text = { Text(tpl.titleAr) },
+                                        onClick = {
+                                            viewModel.changePageTemplate(page, tpl)
+                                            showTemplateMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = {
+                            val pdfFile = PdfAndBackupExporter.exportNotebookToPdf(
+                                context,
+                                notebook?.name ?: "Notebook",
+                                pages
+                            )
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                pdfFile
+                            )
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(share, "تصدير الدفتر PDF"))
+                        }) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "تصدير PDF")
+                        }
+                    }
+                    IconButton(onClick = {
+                        viewModel.addNewPage(
+                            currentPage?.let {
+                                runCatching { PageTemplate.valueOf(it.templateType) }.getOrNull()
+                            } ?: PageTemplate.RULED
+                        )
+                        currentPageIdx = pages.size
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = "صفحة جديدة")
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 2.dp) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // أدوات الرسم والنص
+                        ToolChip("قلم", activeTool == PenTool.PEN && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.PEN
+                        }
+                        ToolChip("رصاص", activeTool == PenTool.PENCIL && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.PENCIL
+                        }
+                        ToolChip("تحديد", activeTool == PenTool.HIGHLIGHTER && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.HIGHLIGHTER
+                        }
+                        ToolChip("ممحاة", activeTool == PenTool.ERASER && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.ERASER
+                        }
+                        ToolChip("خط/أشكال", activeTool == PenTool.ARROW && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.ARROW
+                        }
+                        ToolChip("تحريك", activeTool == PenTool.SELECT && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.SELECT
+                        }
+                        ToolChip("طبقة نص", isTextLayerActive) {
+                            isTextLayerActive = !isTextLayerActive
+                        }
+                        if (currentPage != null) {
+                            ToolChip("+ مربع نص", false) {
+                                isTextLayerActive = true
+                                val texts = viewModel.decodeTexts(currentPage)
+                                viewModel.updatePageTexts(
+                                    currentPage,
+                                    texts + TextAnnotation(
+                                        UUID.randomUUID().toString(),
+                                        "ملاحظة جديدة...",
+                                        120f + (texts.size * 24f),
+                                        120f + (texts.size * 30f)
+                                    )
+                                )
+                            }
+                        }
+
+                        ToolChip(if (isPageLocked) "الصفحة مثبتة" else "تثبيت الصفحة", isPageLocked) {
+                            isPageLocked = !isPageLocked
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        IconButton(
+                            onClick = { if (safeIndex > 0) currentPageIdx = safeIndex - 1 },
+                            enabled = safeIndex > 0
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "الصفحة السابقة")
+                        }
+                        Text("${safeIndex + 1} / ${pages.size.coerceAtLeast(1)}")
+                        IconButton(
+                            onClick = { if (safeIndex < pages.lastIndex) currentPageIdx = safeIndex + 1 },
+                            enabled = safeIndex < pages.lastIndex
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "الصفحة التالية")
+                        }
+                    }
+
+                    // 16 لون + شريط سماكة الفرشاة
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        NotebookPalette.colors16.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (activeColor == hex) 28.dp else 22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .clickable { activeColor = hex }
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Slider(
+                            value = strokeWidth,
+                            onValueChange = { strokeWidth = it },
+                            valueRange = 2f..24f,
+                            modifier = Modifier.width(160.dp)
+                        )
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            currentPage?.let { page ->
+                val template = runCatching { PageTemplate.valueOf(page.templateType) }.getOrDefault(PageTemplate.RULED)
+                StylusDrawingCanvas(
+                    strokes = viewModel.decodeStrokes(page),
+                    textAnnotations = viewModel.decodeTexts(page),
+                    template = template,
+                    backgroundColor = page.backgroundColor,
+                    activeTool = activeTool,
+                    activeColor = activeColor,
+                    strokeWidth = strokeWidth,
+                    palmRejectionEnabled = settings.palmRejectionEnabled,
+                    pressureSensitivityEnabled = settings.pressureSensitivityEnabled,
+                    stylusButtonEraserEnabled = settings.stylusButtonEraserEnabled,
+                    isTextLayerActive = isTextLayerActive,
+                    isPageLocked = isPageLocked,
+                    onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
+                    onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 1280, heightDp = 800)
+@Composable
+fun NotebookEditorPreview() {
+    SmartNotebookTheme {
+        StylusDrawingCanvas(
+            strokes = emptyList(),
+            textAnnotations = listOf(TextAnnotation("1", "ملخص محاضرة الرياضيات المتقدمة", 80f, 80f, isBold = true)),
+            template = PageTemplate.RULED_MARGIN,
+            backgroundColor = 0xFFFFFFFF,
+            activeTool = PenTool.PEN,
+            activeColor = 0xFF1E3A8A,
+            strokeWidth = 4f,
+            palmRejectionEnabled = true,
+            pressureSensitivityEnabled = true,
+            stylusButtonEraserEnabled = true,
+            isTextLayerActive = false,
+            onStrokesChanged = {},
+            onTextAnnotationsChanged = {}
+        )
+    }
+}
