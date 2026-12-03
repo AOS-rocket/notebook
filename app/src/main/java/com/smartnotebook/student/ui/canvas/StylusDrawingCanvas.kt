@@ -773,11 +773,11 @@ fun StylusDrawingCanvas(
                             cornerRadius = CornerRadius(14f, 14f)
                         )
                         drawRoundRect(
-                            color = Color(0xFFCBD5E1),
+                            color = Color(0xFF94A3B8),
                             topLeft = Offset(paperLeft, paperTop),
                             size = Size(paperW, paperH),
                             cornerRadius = CornerRadius(14f, 14f),
-                            style = Stroke(width = 1.6f)
+                            style = Stroke(width = 2.4f)
                         )
 
                         val clipShape = Path().apply {

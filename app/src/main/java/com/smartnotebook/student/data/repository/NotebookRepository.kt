@@ -193,15 +193,26 @@ class NotebookRepository @Inject constructor(
         pageDao.delete(page)
         val remaining = pageDao.getPagesOnce(page.notebookId)
         if (remaining.isEmpty()) {
-            pageDao.insert(PageEntity(notebookId = page.notebookId, pageNumber = 1))
+            pageDao.insert(
+                PageEntity(
+                    notebookId = page.notebookId,
+                    pageNumber = 1,
+                    templateType = page.templateType,
+                    backgroundColor = page.backgroundColor
+                )
+            )
         } else {
             pageDao.reorderPages(remaining)
         }
+        notebookDao.touchNotebook(page.notebookId)
     }
 
     suspend fun reorderPages(pages: List<PageEntity>) = pageDao.reorderPages(pages)
 
-    suspend fun deleteNotebook(notebook: NotebookEntity) = notebookDao.delete(notebook)
+    suspend fun deleteNotebook(notebook: NotebookEntity) {
+        notebookDao.delete(notebook)
+        subjectDao.touchSubject(notebook.subjectId)
+    }
 
     // --- الملاحظات السريعة ---
     fun observeQuickNotes(subjectId: Long): Flow<List<QuickNoteEntity>> =

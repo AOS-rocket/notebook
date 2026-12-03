@@ -267,6 +267,15 @@ class SubjectViewModel @Inject constructor(
         viewModelScope.launch { repository.addPage(nbId, template.name) }
     }
 
+    fun deletePage(page: PageEntity) {
+        viewModelScope.launch {
+            undoStack.remove(page.id)
+            redoStack.remove(page.id)
+            _historyTick.value++
+            repository.deletePage(page)
+        }
+    }
+
     fun importPdf(name: String, uri: String) {
         viewModelScope.launch { repository.addPdf(subjectId, name, uri) }
     }
@@ -306,7 +315,13 @@ class SubjectViewModel @Inject constructor(
     }
 
     fun deleteNotebook(notebook: NotebookEntity) {
-        viewModelScope.launch { repository.deleteNotebook(notebook) }
+        viewModelScope.launch {
+            repository.deleteNotebook(notebook)
+            val remaining = repository.observeNotebooks(subjectId).first()
+            if (_selectedNotebookId.value == notebook.id) {
+                _selectedNotebookId.value = remaining.firstOrNull()?.id
+            }
+        }
     }
 
     fun addQuickNote(context: Context, content: String, color: Long, reminderDelayMinutes: Long?) {

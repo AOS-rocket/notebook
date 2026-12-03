@@ -197,6 +197,8 @@ fun SubjectScreen(
     var showNotebookMenu by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
     var showQuickNotesDialog by remember { mutableStateOf(false) }
+    var notebookToDelete by remember { mutableStateOf<com.smartnotebook.student.data.local.entity.NotebookEntity?>(null) }
+    var pageToDelete by remember { mutableStateOf<com.smartnotebook.student.data.local.entity.PageEntity?>(null) }
 
     val safeIndex = currentPageIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val currentPage = pages.getOrNull(safeIndex)
@@ -344,7 +346,31 @@ fun SubjectScreen(
                                 ) {
                                     notebooks.forEach { nb ->
                                         DropdownMenuItem(
-                                            text = { Text(nb.name) },
+                                            text = {
+                                                Text(
+                                                    text = nb.name,
+                                                    fontWeight = if (nb.id == activeNotebook?.id) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (nb.id == activeNotebook?.id) Color(0xFF1D4ED8) else Color(0xFF0F172A),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = {
+                                                        showNotebookMenu = false
+                                                        notebookToDelete = nb
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Delete,
+                                                        contentDescription = "حذف الدفتر",
+                                                        tint = Color(0xFFDC2626),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            },
                                             onClick = {
                                                 viewModel.selectNotebook(nb.id)
                                                 currentPageIdx = 0
@@ -354,12 +380,29 @@ fun SubjectScreen(
                                     }
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text("+ دفتر جديد") },
+                                        text = { Text("+ دفتر جديد", fontWeight = FontWeight.Medium, color = Color(0xFF1D4ED8)) },
                                         onClick = {
                                             showNotebookMenu = false
                                             showNewNotebookDialog = true
                                         }
                                     )
+                                    activeNotebook?.let { curNb ->
+                                        DropdownMenuItem(
+                                            text = { Text("حذف الدفتر الحالي", color = Color(0xFFDC2626), fontWeight = FontWeight.Medium) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFDC2626),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                showNotebookMenu = false
+                                                notebookToDelete = curNb
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -399,11 +442,15 @@ fun SubjectScreen(
 
                             Surface(
                                 onClick = {
-                                    val tpl = currentPage?.let {
-                                        runCatching { PageTemplate.valueOf(it.templateType) }.getOrNull()
-                                    } ?: PageTemplate.RULED_MARGIN
-                                    viewModel.addNewPage(tpl)
-                                    currentPageIdx = pages.size
+                                    if (activeNotebook == null) {
+                                        showNewNotebookDialog = true
+                                    } else {
+                                        val tpl = currentPage?.let {
+                                            runCatching { PageTemplate.valueOf(it.templateType) }.getOrNull()
+                                        } ?: PageTemplate.RULED_MARGIN
+                                        viewModel.addNewPage(tpl)
+                                        currentPageIdx = pages.size
+                                    }
                                 },
                                 color = Color(0xFF1D4ED8),
                                 shape = RoundedCornerShape(8.dp)
@@ -415,6 +462,20 @@ fun SubjectScreen(
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                     Text("صفحة", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            if (currentPage != null) {
+                                IconButton(
+                                    onClick = { pageToDelete = currentPage },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "حذف الصفحة",
+                                        tint = Color(0xFFDC2626),
+                                        modifier = Modifier.size(17.dp)
+                                    )
                                 }
                             }
 
@@ -437,10 +498,17 @@ fun SubjectScreen(
                             IconButton(
                                 onClick = {
                                     if (pages.isNotEmpty()) {
+                                        val viewW = stageSize.width.toFloat().coerceAtLeast(1f)
+                                        val viewH = stageSize.height.toFloat().coerceAtLeast(1f)
+                                        val paperW = (viewW - 40f).coerceAtLeast(500f)
+                                        val paperH = (paperW * 1.28f).coerceAtLeast((viewH - 36f).coerceAtLeast(700f))
                                         val pdfFile = PdfAndBackupExporter.exportNotebookToPdf(
-                                            context,
-                                            activeNotebook?.name ?: subject?.name ?: "Notebook",
-                                            pages
+                                            context = context,
+                                            notebookName = activeNotebook?.name ?: subject?.name ?: "Notebook",
+                                            pages = pages,
+                                            sourcePaperWidth = paperW,
+                                            sourcePaperHeight = paperH,
+                                            sourceDensity = density.density
                                         )
                                         val uri = FileProvider.getUriForFile(
                                             context,
@@ -919,7 +987,29 @@ fun SubjectScreen(
                     .clipToBounds()
                     .onSizeChanged { stageSize = it }
             ) {
-                if (currentPage == null) {
+                if (activeNotebook == null) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "لا يوجد دفتر في هذه المادة",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF334155)
+                            )
+                            Button(
+                                onClick = { showNewNotebookDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("إنشاء دفتر جديد")
+                            }
+                        }
+                    }
+                } else if (currentPage == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Color(0xFF1D4ED8))
                     }
@@ -1594,6 +1684,50 @@ fun SubjectScreen(
                 }) { Text("إنشاء") }
             },
             dismissButton = { TextButton(onClick = { showNewNotebookDialog = false }) { Text("إلغاء") } }
+        )
+    }
+
+    notebookToDelete?.let { targetNb ->
+        AlertDialog(
+            onDismissRequest = { notebookToDelete = null },
+            title = { Text("حذف الدفتر") },
+            text = { Text("هل أنت متأكد من حذف دفتر \"${targetNb.name}\" وجميع صفحاته نهائياً؟") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteNotebook(targetNb)
+                    currentPageIdx = 0
+                    notebookToDelete = null
+                }) { Text("حذف", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { notebookToDelete = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    pageToDelete?.let { targetPage ->
+        AlertDialog(
+            onDismissRequest = { pageToDelete = null },
+            title = { Text("حذف الصفحة") },
+            text = {
+                Text(
+                    if (pages.size <= 1) {
+                        "هذه هي الصفحة الوحيدة في الدفتر. عند حذفها سيتم تفريغها وبدء صفحة جديدة نظيفة، هل تريد المتابعة؟"
+                    } else {
+                        "هل أنت متأكد من حذف الصفحة رقم ${safeIndex + 1}؟"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deletePage(targetPage)
+                    currentPageIdx = (safeIndex - 1).coerceAtLeast(0)
+                    pageToDelete = null
+                }) { Text("حذف", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pageToDelete = null }) { Text("إلغاء") }
+            }
         )
     }
 

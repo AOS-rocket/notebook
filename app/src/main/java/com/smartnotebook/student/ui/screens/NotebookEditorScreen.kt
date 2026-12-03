@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -86,6 +88,7 @@ fun NotebookEditorScreen(
     viewModel: NotebookEditorViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val notebook by viewModel.notebook.collectAsStateWithLifecycle()
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -101,6 +104,7 @@ fun NotebookEditorScreen(
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
     var showTemplateMenu by remember { mutableStateOf(false) }
+    var showDeletePageConfirm by remember { mutableStateOf(false) }
 
     val safeIndex = currentPageIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val currentPage = pages.getOrNull(safeIndex)
@@ -166,9 +170,10 @@ fun NotebookEditorScreen(
                         }
                         IconButton(onClick = {
                             val pdfFile = PdfAndBackupExporter.exportNotebookToPdf(
-                                context,
-                                notebook?.name ?: "Notebook",
-                                pages
+                                context = context,
+                                notebookName = notebook?.name ?: "Notebook",
+                                pages = pages,
+                                sourceDensity = density.density
                             )
                             val uri = FileProvider.getUriForFile(
                                 context,
@@ -183,6 +188,9 @@ fun NotebookEditorScreen(
                             context.startActivity(Intent.createChooser(share, "تصدير الدفتر PDF"))
                         }) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = "تصدير PDF")
+                        }
+                        IconButton(onClick = { showDeletePageConfirm = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = "حذف الصفحة", tint = Color(0xFFDC2626))
                         }
                     }
                     IconButton(onClick = {
@@ -363,6 +371,32 @@ fun NotebookEditorScreen(
                 }
             }
         }
+    }
+
+    if (showDeletePageConfirm && currentPage != null) {
+        AlertDialog(
+            onDismissRequest = { showDeletePageConfirm = false },
+            title = { Text("حذف الصفحة") },
+            text = {
+                Text(
+                    if (pages.size <= 1) {
+                        "هذه هي الصفحة الوحيدة في الدفتر. عند حذفها سيتم بدء صفحة جديدة نظيفة، هل تريد المتابعة؟"
+                    } else {
+                        "هل أنت متأكد من حذف الصفحة رقم ${safeIndex + 1}؟"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deletePage(currentPage)
+                    currentPageIdx = (safeIndex - 1).coerceAtLeast(0)
+                    showDeletePageConfirm = false
+                }) { Text("حذف", color = Color(0xFFDC2626)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeletePageConfirm = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 
