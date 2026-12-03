@@ -68,6 +68,7 @@ import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.NotebookPalette
 import com.smartnotebook.student.ui.canvas.PageTemplate
 import com.smartnotebook.student.ui.canvas.PenTool
+import com.smartnotebook.student.ui.canvas.SelectMode
 import com.smartnotebook.student.ui.canvas.StylusDrawingCanvas
 import com.smartnotebook.student.ui.canvas.TextAnnotation
 import com.smartnotebook.student.ui.theme.SmartNotebookTheme
@@ -94,6 +95,7 @@ fun NotebookEditorScreen(
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize) }
     var eraserMode by remember { mutableStateOf(EraserMode.PARTIAL) }
+    var selectMode by remember { mutableStateOf(SelectMode.LASSO) }
     var stabilizerLevel by remember { mutableIntStateOf(0) }
     var colorSelectTick by remember { mutableIntStateOf(0) }
     var isTextLayerActive by remember { mutableStateOf(false) }
@@ -295,6 +297,15 @@ fun NotebookEditorScreen(
                                 eraserMode = EraserMode.WHOLE
                             }
                         }
+                        if (activeTool == PenTool.SELECT && !isTextLayerActive) {
+                            Spacer(Modifier.width(8.dp))
+                            ToolChip("تحديد بالحبل", selectMode == SelectMode.LASSO) {
+                                selectMode = SelectMode.LASSO
+                            }
+                            ToolChip("عنصر واحد", selectMode == SelectMode.SINGLE) {
+                                selectMode = SelectMode.SINGLE
+                            }
+                        }
                         Spacer(Modifier.width(12.dp))
                         Slider(
                             value = strokeWidth,
@@ -342,6 +353,7 @@ fun NotebookEditorScreen(
                         isTextLayerActive = isTextLayerActive,
                         isPageLocked = isPageLocked,
                         eraserMode = eraserMode,
+                        selectMode = selectMode,
                         stabilizerLevel = stabilizerLevel,
                         colorSelectTick = colorSelectTick,
                         onStrokesChanged = { viewModel.updatePageStrokes(page, it) },

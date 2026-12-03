@@ -21,6 +21,12 @@ enum class EraserMode {
     WHOLE
 }
 
+// وضع أداة التحريك: تحديد بالحبل أو عنصر واحد
+enum class SelectMode {
+    LASSO,
+    SINGLE
+}
+
 // أنماط الصفحات الـ 7 المطلوبة
 enum class PageTemplate(val titleAr: String, val titleEn: String) {
     RULED("مسطر", "Ruled"),

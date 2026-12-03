@@ -143,6 +143,7 @@ import com.smartnotebook.student.ui.canvas.PAPER_LEFT
 import com.smartnotebook.student.ui.canvas.PAPER_TOP
 import com.smartnotebook.student.ui.canvas.PageTemplate
 import com.smartnotebook.student.ui.canvas.PenTool
+import com.smartnotebook.student.ui.canvas.SelectMode
 import com.smartnotebook.student.ui.canvas.StylusDrawingCanvas
 import com.smartnotebook.student.ui.canvas.TextAnnotation
 import com.smartnotebook.student.ui.viewmodel.SubjectViewModel
@@ -178,6 +179,7 @@ fun SubjectScreen(
     var currentPageIdx by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf(PenTool.PEN) }
     var eraserMode by remember { mutableStateOf(EraserMode.PARTIAL) }
+    var selectMode by remember { mutableStateOf(SelectMode.LASSO) }
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
     var colorSelectTick by remember { mutableIntStateOf(0) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize.coerceIn(2f, 20f)) }
@@ -809,6 +811,46 @@ fun SubjectScreen(
                             }
                         }
 
+                        if (activeTool == PenTool.SELECT && !isTextLayerActive) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                onClick = { selectMode = SelectMode.LASSO },
+                                color = if (selectMode == SelectMode.LASSO) Color(0xFF1D4ED8) else Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (selectMode == SelectMode.LASSO) Color(0xFF1D4ED8) else Color(0xFFCBD5E1),
+                                    RoundedCornerShape(8.dp)
+                                )
+                            ) {
+                                Text(
+                                    "تحديد بالحبل",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (selectMode == SelectMode.LASSO) Color.White else Color(0xFF334155),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { selectMode = SelectMode.SINGLE },
+                                color = if (selectMode == SelectMode.SINGLE) Color(0xFF1D4ED8) else Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (selectMode == SelectMode.SINGLE) Color(0xFF1D4ED8) else Color(0xFFCBD5E1),
+                                    RoundedCornerShape(8.dp)
+                                )
+                            ) {
+                                Text(
+                                    "عنصر واحد",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (selectMode == SelectMode.SINGLE) Color.White else Color(0xFF334155),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (activeTool == PenTool.ERASER && !isTextLayerActive) "حجم الممحاة" else "السُمك",
@@ -902,6 +944,7 @@ fun SubjectScreen(
                                 isTextLayerActive = isTextLayerActive,
                                 isPageLocked = isPageLocked,
                                 eraserMode = eraserMode,
+                                selectMode = selectMode,
                                 stabilizerLevel = stabilizerLevel,
                                 colorSelectTick = colorSelectTick,
                                 showZoomControls = false,
