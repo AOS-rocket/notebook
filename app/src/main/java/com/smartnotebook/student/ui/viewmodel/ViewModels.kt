@@ -166,37 +166,41 @@ class SubjectViewModel @Inject constructor(
         runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
 
     fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
-        val current = decodeStrokes(page)
-        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(current)
-        redoStack[page.id]?.clear()
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val current = decodeStrokes(latest)
+        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(current)
+        redoStack[latest.id]?.clear()
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(newStrokes)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(newStrokes)))
         }
     }
 
     fun undo(page: PageEntity) {
-        val stack = undoStack[page.id] ?: return
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val stack = undoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val prev = stack.removeLast()
-        redoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        redoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(prev)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(prev)))
         }
     }
 
     fun redo(page: PageEntity) {
-        val stack = redoStack[page.id] ?: return
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val stack = redoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val next = stack.removeLast()
-        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(next)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(next)))
         }
     }
 
     fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
         viewModelScope.launch {
-            repository.updatePage(page.copy(textData = json.encodeToString(texts)))
+            repository.updatePage(latest.copy(textData = json.encodeToString(texts)))
         }
     }
 
@@ -294,37 +298,41 @@ class NotebookEditorViewModel @Inject constructor(
         runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
 
     fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
-        val current = decodeStrokes(page)
-        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(current)
-        redoStack[page.id]?.clear()
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val current = decodeStrokes(latest)
+        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(current)
+        redoStack[latest.id]?.clear()
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(newStrokes)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(newStrokes)))
         }
     }
 
     fun undo(page: PageEntity) {
-        val stack = undoStack[page.id] ?: return
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val stack = undoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val prev = stack.removeLast()
-        redoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        redoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(prev)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(prev)))
         }
     }
 
     fun redo(page: PageEntity) {
-        val stack = redoStack[page.id] ?: return
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val stack = redoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val next = stack.removeLast()
-        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
         viewModelScope.launch {
-            repository.updatePage(page.copy(canvasData = json.encodeToString(next)))
+            repository.updatePage(latest.copy(canvasData = json.encodeToString(next)))
         }
     }
 
     fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
         viewModelScope.launch {
-            repository.updatePage(page.copy(textData = json.encodeToString(texts)))
+            repository.updatePage(latest.copy(textData = json.encodeToString(texts)))
         }
     }
 

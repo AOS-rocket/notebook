@@ -200,9 +200,9 @@ fun NotebookEditorScreen(
                                     currentPage,
                                     texts + TextAnnotation(
                                         UUID.randomUUID().toString(),
-                                        "ملاحظة جديدة...",
-                                        120f + (texts.size * 24f),
-                                        120f + (texts.size * 30f)
+                                        "",
+                                        100f + (texts.size % 6) * 28f,
+                                        100f + (texts.size % 6) * 36f
                                     )
                                 )
                             }
@@ -264,23 +264,25 @@ fun NotebookEditorScreen(
                 .padding(padding)
         ) {
             currentPage?.let { page ->
-                val template = runCatching { PageTemplate.valueOf(page.templateType) }.getOrDefault(PageTemplate.RULED)
-                StylusDrawingCanvas(
-                    strokes = viewModel.decodeStrokes(page),
-                    textAnnotations = viewModel.decodeTexts(page),
-                    template = template,
-                    backgroundColor = page.backgroundColor,
-                    activeTool = activeTool,
-                    activeColor = activeColor,
-                    strokeWidth = strokeWidth,
-                    palmRejectionEnabled = settings.palmRejectionEnabled,
-                    pressureSensitivityEnabled = settings.pressureSensitivityEnabled,
-                    stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
-                    isTextLayerActive = isTextLayerActive,
-                    isPageLocked = isPageLocked,
-                    onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
-                    onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) }
-                )
+                androidx.compose.runtime.key(page.id) {
+                    val template = runCatching { PageTemplate.valueOf(page.templateType) }.getOrDefault(PageTemplate.RULED)
+                    StylusDrawingCanvas(
+                        strokes = viewModel.decodeStrokes(page),
+                        textAnnotations = viewModel.decodeTexts(page),
+                        template = template,
+                        backgroundColor = page.backgroundColor,
+                        activeTool = activeTool,
+                        activeColor = activeColor,
+                        strokeWidth = strokeWidth,
+                        palmRejectionEnabled = settings.palmRejectionEnabled,
+                        pressureSensitivityEnabled = settings.pressureSensitivityEnabled,
+                        stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
+                        isTextLayerActive = isTextLayerActive,
+                        isPageLocked = isPageLocked,
+                        onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
+                        onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) }
+                    )
+                }
             }
         }
     }
