@@ -21,8 +21,8 @@ enum class ThemeMode { LIGHT, DARK, AUTO }
 enum class AppLanguage(val code: String) { ARABIC("ar"), ENGLISH("en") }
 
 data class UserSettings(
-    val themeMode: ThemeMode = ThemeMode.AUTO,
-    val dynamicColor: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val dynamicColor: Boolean = false,
     val language: AppLanguage = AppLanguage.ARABIC,
     val palmRejectionEnabled: Boolean = true,
     val pressureSensitivityEnabled: Boolean = true,
@@ -57,8 +57,8 @@ class SettingsDataStore @Inject constructor(
         UserSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let {
                 runCatching { ThemeMode.valueOf(it) }.getOrNull()
-            } ?: ThemeMode.AUTO,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            } ?: ThemeMode.LIGHT,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             language = prefs[Keys.LANGUAGE]?.let {
                 AppLanguage.entries.firstOrNull { lang -> lang.code == it }
             } ?: AppLanguage.ARABIC,

@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Lock
@@ -45,15 +48,20 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,10 +69,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -110,8 +119,7 @@ import com.smartnotebook.student.util.PdfAndBackupExporter
 import java.util.UUID
 import kotlin.math.roundToInt
 
-// استوديو الدراسة الكامل للمادة: دفتر محفوظ في Room + شريط أدوات القلم + نوافذ PDF والفيديو العائمة
-@OptIn(ExperimentalMaterial3Api::class)
+// استوديو التابلت الكامل بنفس تجربة المحاكي: جميع الأدوات بالأعلى لحماية راحة اليد + ورقة دفتر حرة أسفلها + نوافذ PDF والفيديو العائمة
 @Composable
 fun SubjectScreen(
     onBack: () -> Unit,
@@ -129,18 +137,22 @@ fun SubjectScreen(
     val pages by viewModel.pages.collectAsStateWithLifecycle()
     val pdfs by viewModel.pdfs.collectAsStateWithLifecycle()
     val videos by viewModel.videos.collectAsStateWithLifecycle()
+    val quickNotes by viewModel.quickNotes.collectAsStateWithLifecycle()
 
-    // حالة أدوات القلم والصفحة الحالية
     var currentPageIdx by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf(PenTool.PEN) }
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
-    var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize.coerceIn(2f, 24f)) }
+    var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize.coerceIn(2f, 20f)) }
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var resetZoomTrigger by remember { mutableIntStateOf(0) }
     var pagePanOffset by remember { mutableStateOf(Offset.Zero) }
+
     var showTemplateMenu by remember { mutableStateOf(false) }
     var showNotebookMenu by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
+    var showQuickNotesDialog by remember { mutableStateOf(false) }
 
     val safeIndex = currentPageIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val currentPage = pages.getOrNull(safeIndex)
@@ -189,307 +201,434 @@ fun SubjectScreen(
     val activePdf = pdfs.firstOrNull()
 
     Scaffold(
+        containerColor = Color(0xFFE2E8F0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = subject?.name ?: "دفتر المادة",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Box {
-                            Surface(
-                                onClick = { showNotebookMenu = true },
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = activeNotebook?.name ?: "الدفتر",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showNotebookMenu,
-                                onDismissRequest = { showNotebookMenu = false }
-                            ) {
-                                notebooks.forEach { nb ->
-                                    DropdownMenuItem(
-                                        text = { Text(nb.name) },
-                                        onClick = {
-                                            viewModel.selectNotebook(nb.id)
-                                            currentPageIdx = 0
-                                            showNotebookMenu = false
-                                        }
-                                    )
-                                }
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("+ دفتر جديد") },
-                                    onClick = {
-                                        showNotebookMenu = false
-                                        showNewNotebookDialog = true
-                                    }
-                                )
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                },
-                actions = {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = isTextLayerActive,
-                            onClick = {
-                                isTextLayerActive = !isTextLayerActive
-                                if (isTextLayerActive && currentPage != null) {
-                                    val existing = viewModel.decodeTexts(currentPage)
-                                    if (existing.isEmpty()) {
-                                        viewModel.updatePageTexts(
-                                            currentPage,
-                                            listOf(
-                                                TextAnnotation(
-                                                    UUID.randomUUID().toString(),
-                                                    "اكتب نصك هنا...",
-                                                    100f,
-                                                    100f
-                                                )
-                                            )
-                                        )
-                                    }
-                                }
-                            },
-                            leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("نص") }
-                        )
-                        FilterChip(
-                            selected = showFloatingVideo,
-                            onClick = { showFloatingVideo = !showFloatingVideo },
-                            leadingIcon = { Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("فيديو") }
-                        )
-                        FilterChip(
-                            selected = showFloatingPdf,
-                            onClick = { showFloatingPdf = !showFloatingPdf },
-                            leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("PDF") }
-                        )
-                        FilterChip(
-                            selected = isPageLocked,
-                            onClick = { isPageLocked = !isPageLocked },
-                            leadingIcon = {
-                                Icon(
-                                    if (isPageLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            label = { Text(if (isPageLocked) "مثبت" else "تثبيت") }
-                        )
-                        IconButton(
-                            onClick = {
-                                if (pages.isNotEmpty()) {
-                                    val pdfFile = PdfAndBackupExporter.exportNotebookToPdf(
-                                        context,
-                                        activeNotebook?.name ?: subject?.name ?: "Notebook",
-                                        pages
-                                    )
-                                    val uri = FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.fileprovider",
-                                        pdfFile
-                                    )
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/pdf"
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(Intent.createChooser(share, "تصدير الدفتر PDF"))
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "تصدير PDF")
-                        }
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            Surface(tonalElevation = 4.dp, shadowElevation = 8.dp) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    // شريط أدوات القلم والأشكال والقوالب والصفحات
+            Surface(
+                color = Color.White,
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                    // السطر 1: العنوان + الدفاتر + تنقل الصفحات + الملاحظات + التصدير
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StudioToolChip("قلم", activeTool == PenTool.PEN && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.PEN
-                        }
-                        StudioToolChip("رصاص", activeTool == PenTool.PENCIL && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.PENCIL
-                        }
-                        StudioToolChip("تحديد", activeTool == PenTool.HIGHLIGHTER && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.HIGHLIGHTER
-                        }
-                        StudioToolChip("ممحاة", activeTool == PenTool.ERASER && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.ERASER
-                        }
-                        StudioToolChip("خط", activeTool == PenTool.LINE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.LINE
-                        }
-                        StudioToolChip("سهم", activeTool == PenTool.ARROW && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.ARROW
-                        }
-                        StudioToolChip("مستطيل", activeTool == PenTool.RECTANGLE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.RECTANGLE
-                        }
-                        StudioToolChip("دائرة", activeTool == PenTool.CIRCLE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.CIRCLE
-                        }
-                        StudioToolChip("تحريك", activeTool == PenTool.SELECT && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.SELECT
-                        }
-
-                        if (currentPage != null) {
-                            StudioToolChip("+ مربع نص", false) {
-                                isTextLayerActive = true
-                                val texts = viewModel.decodeTexts(currentPage)
-                                viewModel.updatePageTexts(
-                                    currentPage,
-                                    texts + TextAnnotation(
-                                        UUID.randomUUID().toString(),
-                                        "ملاحظة جديدة...",
-                                        120f + (texts.size * 24f),
-                                        120f + (texts.size * 30f)
-                                    )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "رجوع",
+                                    tint = Color(0xFF0F172A)
                                 )
                             }
-
-                            IconButton(onClick = { viewModel.undo(currentPage) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "تراجع")
-                            }
-                            IconButton(onClick = { viewModel.redo(currentPage) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "إعادة")
-                            }
-
+                            Text(
+                                text = subject?.name ?: "دفتر المادة",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color(0xFF0F172A),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Box {
-                                IconButton(onClick = { showTemplateMenu = true }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Default.GridOn, contentDescription = "قالب الورقة")
-                                }
-                                DropdownMenu(
-                                    expanded = showTemplateMenu,
-                                    onDismissRequest = { showTemplateMenu = false }
+                                Surface(
+                                    onClick = { showNotebookMenu = true },
+                                    color = Color(0xFFF8FAFC),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
                                 ) {
-                                    PageTemplate.entries.forEach { tpl ->
-                                        DropdownMenuItem(
-                                            text = { Text(tpl.titleAr) },
-                                            onClick = {
-                                                viewModel.changePageTemplate(currentPage, tpl)
-                                                showTemplateMenu = false
-                                            }
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = activeNotebook?.name ?: "الدفتر الرئيسي",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF334155),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = Color(0xFF475569),
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
+                                DropdownMenu(
+                                    expanded = showNotebookMenu,
+                                    onDismissRequest = { showNotebookMenu = false }
+                                ) {
+                                    notebooks.forEach { nb ->
+                                        DropdownMenuItem(
+                                            text = { Text(nb.name) },
+                                            onClick = {
+                                                viewModel.selectNotebook(nb.id)
+                                                currentPageIdx = 0
+                                                showNotebookMenu = false
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("+ دفتر جديد") },
+                                        onClick = {
+                                            showNotebookMenu = false
+                                            showNewNotebookDialog = true
+                                        }
+                                    )
+                                }
                             }
+                        }
 
-                            IconButton(
-                                onClick = {
-                                    val tpl = runCatching { PageTemplate.valueOf(currentPage.templateType) }
-                                        .getOrDefault(PageTemplate.RULED_MARGIN)
-                                    viewModel.addNewPage(tpl)
-                                    currentPageIdx = pages.size
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "صفحة جديدة")
-                            }
-
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             IconButton(
                                 onClick = { if (safeIndex > 0) currentPageIdx = safeIndex - 1 },
                                 enabled = safeIndex > 0,
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "السابقة")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "السابقة",
+                                    tint = if (safeIndex > 0) Color(0xFF334155) else Color(0xFFCBD5E1)
+                                )
                             }
                             Text(
-                                text = "${safeIndex + 1}/${pages.size.coerceAtLeast(1)}",
-                                style = MaterialTheme.typography.labelLarge
+                                text = "${safeIndex + 1} / ${pages.size.coerceAtLeast(1)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF334155)
                             )
                             IconButton(
                                 onClick = { if (safeIndex < pages.lastIndex) currentPageIdx = safeIndex + 1 },
                                 enabled = safeIndex < pages.lastIndex,
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "التالية")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "التالية",
+                                    tint = if (safeIndex < pages.lastIndex) Color(0xFF334155) else Color(0xFFCBD5E1)
+                                )
+                            }
+
+                            Surface(
+                                onClick = {
+                                    val tpl = currentPage?.let {
+                                        runCatching { PageTemplate.valueOf(it.templateType) }.getOrNull()
+                                    } ?: PageTemplate.RULED_MARGIN
+                                    viewModel.addNewPage(tpl)
+                                    currentPageIdx = pages.size
+                                },
+                                color = Color(0xFF1D4ED8),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Text("صفحة", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showQuickNotesDialog = true },
+                                color = Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.StickyNote2, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(14.dp))
+                                    Text("ملاحظات", fontSize = 12.sp, color = Color(0xFF334155))
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    if (pages.isNotEmpty()) {
+                                        val pdfFile = PdfAndBackupExporter.exportNotebookToPdf(
+                                            context,
+                                            activeNotebook?.name ?: subject?.name ?: "Notebook",
+                                            pages
+                                        )
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            pdfFile
+                                        )
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/pdf"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, "تصدير الدفتر PDF"))
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "تصدير PDF", tint = Color(0xFF475569), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
 
-                    // شريط الألوان الـ 16 + شريط السماكة
+                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                    // السطر 2: جميع أدوات القلم + النص + الفيديو + PDF + التثبيت + التراجع + التكبير + القالب
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StudioLightTool("قلم", activeTool == PenTool.PEN && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.PEN
+                        }
+                        StudioLightTool("رصاص", activeTool == PenTool.PENCIL && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.PENCIL
+                        }
+                        StudioLightTool("تحديد", activeTool == PenTool.HIGHLIGHTER && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.HIGHLIGHTER
+                        }
+                        StudioLightTool("ممحاة", activeTool == PenTool.ERASER && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.ERASER
+                        }
+                        StudioLightTool("خط", activeTool == PenTool.LINE && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.LINE
+                        }
+                        StudioLightTool("مربع", activeTool == PenTool.RECTANGLE && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.RECTANGLE
+                        }
+                        StudioLightTool("دائرة", activeTool == PenTool.CIRCLE && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.CIRCLE
+                        }
+                        StudioLightTool("سهم", activeTool == PenTool.ARROW && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.ARROW
+                        }
+                        StudioLightTool("تحريك", activeTool == PenTool.SELECT && !isTextLayerActive) {
+                            isTextLayerActive = false; activeTool = PenTool.SELECT
+                        }
+
+                        // تحرير النص + مربع نص + فيديو + PDF + تثبيت الصفحة
+                        StudioLightChip(
+                            label = "تحرير النص",
+                            selected = isTextLayerActive,
+                            activeBg = Color(0xFF0D9488),
+                            icon = Icons.Default.TextFields
+                        ) {
+                            isTextLayerActive = !isTextLayerActive
+                        }
+
+                        if (currentPage != null) {
+                            StudioLightChip(
+                                label = "+ مربع نص",
+                                selected = false,
+                                activeBg = Color(0xFF0D9488),
+                                customBg = Color(0xFFF0FDFA),
+                                customFg = Color(0xFF0F766E),
+                                customBorder = Color(0xFF99F6E4)
+                            ) {
+                                isTextLayerActive = true
+                                val texts = viewModel.decodeTexts(currentPage)
+                                viewModel.updatePageTexts(
+                                    currentPage,
+                                    texts + TextAnnotation(
+                                        UUID.randomUUID().toString(),
+                                        "اكتب ملاحظتك هنا...",
+                                        90f + (texts.size * 24f),
+                                        90f + (texts.size * 30f)
+                                    )
+                                )
+                            }
+                        }
+
+                        StudioLightChip(
+                            label = "فيديو",
+                            selected = showFloatingVideo,
+                            activeBg = Color(0xFF1D4ED8),
+                            customBg = if (showFloatingVideo) Color(0xFF1D4ED8) else Color(0xFFEFF6FF),
+                            customFg = if (showFloatingVideo) Color.White else Color(0xFF1D4ED8),
+                            customBorder = Color(0xFFBFDBFE),
+                            icon = Icons.Default.PlayCircle
+                        ) {
+                            showFloatingVideo = !showFloatingVideo
+                        }
+
+                        StudioLightChip(
+                            label = "PDF",
+                            selected = showFloatingPdf,
+                            activeBg = Color(0xFFE11D48),
+                            customBg = if (showFloatingPdf) Color(0xFFE11D48) else Color(0xFFFFF1F2),
+                            customFg = if (showFloatingPdf) Color.White else Color(0xFFBE123C),
+                            customBorder = Color(0xFFFECDD3),
+                            icon = Icons.Default.PictureAsPdf
+                        ) {
+                            showFloatingPdf = !showFloatingPdf
+                        }
+
+                        StudioLightChip(
+                            label = if (isPageLocked) "الصفحة مثبتة" else "تثبيت الصفحة",
+                            selected = isPageLocked,
+                            activeBg = Color(0xFFF59E0B),
+                            activeFg = Color(0xFF0F172A),
+                            icon = if (isPageLocked) Icons.Default.Lock else Icons.Default.LockOpen
+                        ) {
+                            isPageLocked = !isPageLocked
+                        }
+
+                        if (currentPage != null) {
+                            IconButton(onClick = { viewModel.undo(currentPage) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "تراجع", tint = Color(0xFF475569), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { viewModel.redo(currentPage) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "إعادة", tint = Color(0xFF475569), modifier = Modifier.size(18.dp))
+                            }
+
+                            // شريط التكبير والتصغير المدمج
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFF8FAFC))
+                                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { if (!isPageLocked) zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.55f) },
+                                    enabled = !isPageLocked,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.ZoomOut, contentDescription = "تصغير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                }
+                                Text(
+                                    text = "${(zoomScale * 100).roundToInt()}%",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF334155),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                IconButton(
+                                    onClick = { if (!isPageLocked) zoomScale = (zoomScale + 0.15f).coerceAtMost(3.5f) },
+                                    enabled = !isPageLocked,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.ZoomIn, contentDescription = "تكبير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                }
+                                if (zoomScale != 1f) {
+                                    IconButton(
+                                        onClick = { resetZoomTrigger++ },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "ضبط 100%", tint = Color(0xFF475569), modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+
+                            // اختيار قالب الورقة
+                            Box {
+                                val tpl = runCatching { PageTemplate.valueOf(currentPage.templateType) }
+                                    .getOrDefault(PageTemplate.RULED_MARGIN)
+                                Surface(
+                                    onClick = { showTemplateMenu = true },
+                                    color = Color(0xFFF8FAFC),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(14.dp))
+                                        Text(tpl.titleAr, fontSize = 12.sp, color = Color(0xFF334155))
+                                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showTemplateMenu,
+                                    onDismissRequest = { showTemplateMenu = false }
+                                ) {
+                                    PageTemplate.entries.forEach { itemTpl ->
+                                        DropdownMenuItem(
+                                            text = { Text(itemTpl.titleAr) },
+                                            onClick = {
+                                                viewModel.changePageTemplate(currentPage, itemTpl)
+                                                showTemplateMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                    // السطر 3: الألوان الـ 16 + السُمك (بنفس تصميم شريط المحاكي)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFFF8FAFC))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         NotebookPalette.colors16.forEach { hex ->
                             val isSelected = activeColor == hex
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSelected) 26.dp else 20.dp)
+                                    .size(if (isSelected) 24.dp else 19.dp)
                                     .clip(CircleShape)
                                     .background(Color(hex))
                                     .then(
                                         if (isSelected) {
-                                            Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                        } else Modifier
+                                            Modifier.border(2.5.dp, Color(0xFF2563EB), CircleShape)
+                                        } else {
+                                            Modifier.border(1.dp, Color(0x22000000), CircleShape)
+                                        }
                                     )
                                     .clickable { activeColor = hex }
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .size((strokeWidth * 0.9f).coerceIn(6f, 22f).dp)
-                                .clip(CircleShape)
-                                .background(Color(activeColor))
-                        )
+
+                        Spacer(Modifier.width(12.dp))
+                        Text("السُمك", fontSize = 12.sp, color = Color(0xFF475569))
                         Slider(
                             value = strokeWidth,
                             onValueChange = { strokeWidth = it },
-                            valueRange = 2f..24f,
-                            modifier = Modifier.width(140.dp)
+                            valueRange = 2f..18f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF1D4ED8),
+                                activeTrackColor = Color(0xFF1D4ED8)
+                            ),
+                            modifier = Modifier.width(110.dp).height(26.dp)
+                        )
+                        Text(
+                            text = "${strokeWidth.roundToInt()}px",
+                            fontSize = 11.sp,
+                            color = Color(0xFF475569)
                         )
                     }
+
+                    HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 1.dp)
                 }
             }
         }
@@ -498,10 +637,11 @@ fun SubjectScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .navigationBarsPadding()
         ) {
             if (currentPage == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = Color(0xFF1D4ED8))
                 }
             } else {
                 val template = runCatching { PageTemplate.valueOf(currentPage.templateType) }
@@ -520,13 +660,17 @@ fun SubjectScreen(
                     stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
                     isTextLayerActive = isTextLayerActive,
                     isPageLocked = isPageLocked,
+                    showZoomControls = false,
+                    zoomScale = zoomScale,
+                    onZoomScaleChange = { zoomScale = it },
+                    resetZoomTrigger = resetZoomTrigger,
                     onStrokesChanged = { viewModel.updatePageStrokes(currentPage, it) },
                     onTextAnnotationsChanged = { viewModel.updatePageTexts(currentPage, it) },
                     onViewportTransformChanged = { _, pan -> pagePanOffset = pan }
                 )
             }
 
-            // نافذة الفيديو العائمة: عند القفل تُربط بإحداثيات الورقة نفسها فتتحرك معها
+            // نافذة الفيديو العائمة
             if (showFloatingVideo) {
                 val displayVideoX = if (isVideoLocked) videoX + pagePanOffset.x else videoX
                 val displayVideoY = if (isVideoLocked) videoY + pagePanOffset.y else videoY
@@ -541,7 +685,7 @@ fun SubjectScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xCC0F172A))
+                                .background(Color(0xDD0F172A))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -563,12 +707,12 @@ fun SubjectScreen(
                             Text(
                                 text = activeVideo?.title ?: "فيديو المحاضرة",
                                 color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                             )
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { showAddYouTubeDialog = true }) {
                                     Text("+", color = Color.White)
                                 }
@@ -667,7 +811,7 @@ fun SubjectScreen(
                 }
             }
 
-            // نافذة الـ PDF العائمة: تعرض صفحات PDF مباشرة بالتمرير المستمر داخل النافذة عبر PdfRenderer
+            // نافذة الـ PDF العائمة بالتمرير المستمر
             if (showFloatingPdf) {
                 val displayPdfX = if (isPdfLocked) pdfX + pagePanOffset.x else pdfX
                 val displayPdfY = if (isPdfLocked) pdfY + pagePanOffset.y else pdfY
@@ -688,12 +832,14 @@ fun SubjectScreen(
                 }
 
                 Surface(
-                    tonalElevation = 6.dp,
+                    color = Color.White,
+                    tonalElevation = 4.dp,
                     shadowElevation = 8.dp,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .offset { IntOffset(displayPdfX.roundToInt(), displayPdfY.roundToInt()) }
                         .size(pdfW.dp, pdfH.dp)
+                        .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(12.dp))
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize()) {
@@ -722,7 +868,7 @@ fun SubjectScreen(
                                 Text(
                                     text = activePdf?.name ?: "ملزمة PDF",
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
@@ -891,21 +1037,143 @@ fun SubjectScreen(
             dismissButton = { TextButton(onClick = { showNewNotebookDialog = false }) { Text("إلغاء") } }
         )
     }
+
+    if (showQuickNotesDialog) {
+        var newNoteText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showQuickNotesDialog = false },
+            title = { Text("الملاحظات السريعة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newNoteText,
+                            onValueChange = { newNoteText = it },
+                            placeholder = { Text("اكتب ملاحظة سريعة...") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                if (newNoteText.isNotBlank()) {
+                                    viewModel.addQuickNote(context, newNoteText.trim(), 0xFFFEF3C7, null)
+                                    newNoteText = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
+                        ) { Text("حفظ") }
+                    }
+                    LazyColumn(
+                        modifier = Modifier.height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(quickNotes, key = { it.id }) { note ->
+                            Surface(
+                                color = Color(note.color),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = note.content,
+                                        color = Color(0xFF0F172A),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { viewModel.togglePinNote(note) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(
+                                            Icons.Default.PushPin,
+                                            contentDescription = "تثبيت",
+                                            tint = if (note.isPinned) Color(0xFFD97706) else Color(0xFF64748B),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { viewModel.deleteQuickNote(note) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Default.Delete, contentDescription = "حذف", tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQuickNotesDialog = false }) { Text("إغلاق") }
+            }
+        )
+    }
 }
 
 @Composable
-private fun StudioToolChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun StudioLightTool(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) Color(0xFF1D4ED8) else Color.Transparent,
         shape = RoundedCornerShape(8.dp)
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            color = if (selected) Color.White else Color(0xFF475569),
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
         )
+    }
+}
+
+@Composable
+private fun StudioLightChip(
+    label: String,
+    selected: Boolean,
+    activeBg: Color,
+    activeFg: Color = Color.White,
+    customBg: Color? = null,
+    customFg: Color? = null,
+    customBorder: Color? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        selected -> activeBg
+        customBg != null -> customBg
+        else -> Color.White
+    }
+    val fg = when {
+        selected -> activeFg
+        customFg != null -> customFg
+        else -> Color(0xFF334155)
+    }
+    val borderColor = when {
+        selected -> activeBg
+        customBorder != null -> customBorder
+        else -> Color(0xFFE2E8F0)
+    }
+    Surface(
+        onClick = onClick,
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.border(1.dp, borderColor, RoundedCornerShape(8.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
+            }
+            Text(
+                text = label,
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            )
+        }
     }
 }

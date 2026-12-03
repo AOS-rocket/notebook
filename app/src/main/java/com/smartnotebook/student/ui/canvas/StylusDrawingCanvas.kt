@@ -1,6 +1,5 @@
 package com.smartnotebook.student.ui.canvas
 
-import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,27 +38,31 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -75,7 +79,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// لوحة الرسم المتقدمة الداعمة لقلم Xiaomi Smart Pen بسرعة 120Hz مع فصل كامل بين الرسم والتكبير بإصبعين
+// لوحة الرسم الدقيقة 100% بدعم Xiaomi Smart Pen و 120Hz والتنقل بإصبعين بدون أي إزاحة للإحداثيات عند التكبير/التصغير
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StylusDrawingCanvas(
@@ -95,7 +99,10 @@ fun StylusDrawingCanvas(
     onTextAnnotationsChanged: (List<TextAnnotation>) -> Unit,
     modifier: Modifier = Modifier,
     showZoomControls: Boolean = true,
-    onViewportTransformChanged: (Float, Offset) -> Unit = { _, _ -> }
+    onViewportTransformChanged: (Float, Offset) -> Unit = { _, _ -> },
+    zoomScale: Float? = null,
+    onZoomScaleChange: ((Float) -> Unit)? = null,
+    resetZoomTrigger: Int = 0
 ) {
     val activePoints = remember { mutableStateListOf<StrokePoint>() }
     var strokeVersion by remember { mutableIntStateOf(0) }
@@ -103,32 +110,73 @@ fun StylusDrawingCanvas(
     var effectiveTool by remember(activeTool) { mutableStateOf(activeTool) }
     var selectedStrokeId by remember { mutableStateOf<String?>(null) }
     var selectedTextId by remember { mutableStateOf<String?>(null) }
-    var lastDragOffset by remember { mutableStateOf(Offset.Zero) }
+    var lastDragPaperPos by remember { mutableStateOf(Offset.Zero) }
     var lastStylusEventTime by remember { mutableLongStateOf(0L) }
 
-    // حالة التكبير والتصغير والتحريك بإصبعين لصفحة الدفتر
-    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var internalZoom by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    var isMultiTouchGesture by remember { mutableStateOf(false) }
 
-    fun clampPanOffset(rawPan: Offset, scale: Float): Offset {
-        val w = viewportSize.width.toFloat()
-        val h = viewportSize.height.toFloat()
-        if (w <= 0f || h <= 0f) return rawPan
-        val minX = (w - w * scale).coerceAtMost(0f) - w * 0.25f
-        val maxX = w * 0.25f
-        val minY = (h - h * scale).coerceAtMost(0f) - h * 0.25f
-        val maxY = h * 0.25f
+    val activeZoom = zoomScale ?: internalZoom
+
+    LaunchedEffect(resetZoomTrigger) {
+        if (resetZoomTrigger > 0) {
+            internalZoom = 1f
+            panOffset = Offset.Zero
+            onZoomScaleChange?.invoke(1f)
+            onViewportTransformChanged(1f, Offset.Zero)
+        }
+    }
+
+    val isOverlayMode = backgroundColor == 0x00000000L
+    val deskBackground = if (isOverlayMode) Color.Transparent else Color(0xFFE2E8F0)
+
+    val viewW = viewportSize.width.toFloat().coerceAtLeast(1f)
+    val viewH = viewportSize.height.toFloat().coerceAtLeast(1f)
+    val paperLeft = if (isOverlayMode) 0f else 20f
+    val paperTop = if (isOverlayMode) 0f else 18f
+    val paperW = if (isOverlayMode) viewW else (viewW - 40f).coerceAtLeast(500f)
+    val paperH = if (isOverlayMode) viewH else (paperW * 1.28f).coerceAtLeast((viewH - 36f).coerceAtLeast(700f))
+
+    fun clampPan(rawPan: Offset, scale: Float): Offset {
+        if (isOverlayMode) return Offset.Zero
+        val scaledW = (paperLeft * 2f + paperW) * scale
+        val scaledH = (paperTop * 2f + paperH) * scale
+        val minX = (viewW - scaledW).coerceAtMost(0f) - viewW * 0.2f
+        val maxX = viewW * 0.25f
+        val minY = (viewH - scaledH).coerceAtMost(0f) - viewH * 0.25f
+        val maxY = viewH * 0.25f
         return Offset(
             x = rawPan.x.coerceIn(minX, maxX),
             y = rawPan.y.coerceIn(minY, maxY)
         )
     }
 
-    val isOverlayMode = backgroundColor == 0x00000000L
-    val deskBackground = if (isOverlayMode) Color.Transparent else Color(0xFFE2E8F0)
-    val sheetShape = RoundedCornerShape(if (isOverlayMode) 0.dp else 10.dp)
+    // المراجع المحدثة دائماً لضمان قراءة الحالة الحالية داخل pointerInput بدون إعادة تشغيل الإيماءة
+    val currentStrokes by rememberUpdatedState(strokes)
+    val currentTool by rememberUpdatedState(activeTool)
+    val currentColor by rememberUpdatedState(activeColor)
+    val currentWidth by rememberUpdatedState(strokeWidth)
+    val currentPalmRejection by rememberUpdatedState(palmRejectionEnabled)
+    val currentPressure by rememberUpdatedState(pressureSensitivityEnabled)
+    val currentSideEraser by rememberUpdatedState(stylusButtonEraserEnabled)
+    val currentTextActive by rememberUpdatedState(isTextLayerActive)
+    val currentPageLocked by rememberUpdatedState(isPageLocked)
+    val currentZoom by rememberUpdatedState(activeZoom)
+    val currentPan by rememberUpdatedState(panOffset)
+    val currentPaperLeft by rememberUpdatedState(paperLeft)
+    val currentPaperTop by rememberUpdatedState(paperTop)
+    val currentOnStrokesChanged by rememberUpdatedState(onStrokesChanged)
+    val currentOnZoomScaleChange by rememberUpdatedState(onZoomScaleChange)
+    val currentOnViewportChanged by rememberUpdatedState(onViewportTransformChanged)
+
+    fun screenToPaper(screen: Offset): Offset {
+        val z = currentZoom.coerceAtLeast(0.1f)
+        return Offset(
+            x = (screen.x - currentPan.x) / z - currentPaperLeft,
+            y = (screen.y - currentPan.y) / z - currentPaperTop
+        )
+    }
 
     Box(
         modifier = modifier
@@ -136,349 +184,378 @@ fun StylusDrawingCanvas(
             .background(deskBackground)
             .clipToBounds()
             .onSizeChanged { viewportSize = it }
-            .pointerInput(isPageLocked) {
-                if (!isPageLocked) {
-                    awaitEachGesture {
-                        var twoFingersUsed = false
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) {
-                                isMultiTouchGesture = false
-                                break
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    var twoFingersUsed = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pressed = event.changes.filter { it.pressed }
+
+                        if (pressed.isEmpty()) {
+                            if (isDrawing && !twoFingersUsed &&
+                                effectiveTool != PenTool.ERASER &&
+                                effectiveTool != PenTool.SELECT &&
+                                activePoints.isNotEmpty()
+                            ) {
+                                val newStroke = InkStroke(
+                                    id = UUID.randomUUID().toString(),
+                                    tool = effectiveTool,
+                                    color = currentColor,
+                                    baseWidth = currentWidth,
+                                    points = activePoints.toList()
+                                )
+                                currentOnStrokesChanged(currentStrokes + newStroke)
                             }
+                            activePoints.clear()
+                            isDrawing = false
+                            strokeVersion++
+                            break
+                        }
 
-                            // التحريك والتنقل داخل الورقة المكبرة + التكبير/التصغير بإصبعين فقط
-                            if (pressed.size >= 2) {
-                                twoFingersUsed = true
-                                isMultiTouchGesture = true
-                                activePoints.clear()
-                                isDrawing = false
-                                strokeVersion++
+                        // وضع التنقل والتكبير بإصبعين فقط
+                        if (pressed.size >= 2) {
+                            twoFingersUsed = true
+                            activePoints.clear()
+                            isDrawing = false
+                            strokeVersion++
 
+                            if (!currentPageLocked && !isOverlayMode) {
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = true)
+                                val prevZ = currentZoom
+                                val newZ = (prevZ * zoom).coerceIn(0.55f, 3.5f)
+                                val scaleChange = newZ / prevZ
 
-                                val prevScale = zoomScale
-                                val newScale = (prevScale * zoom).coerceIn(0.6f, 3.5f)
-                                val scaleChange = newScale / prevScale
-
-                                val nextPan = if (centroid != Offset.Unspecified) {
-                                    (panOffset - centroid) * scaleChange + centroid + pan
-                                } else {
-                                    panOffset + pan
-                                }
-
-                                zoomScale = newScale
-                                panOffset = clampPanOffset(nextPan, newScale)
-                                onViewportTransformChanged(zoomScale, panOffset)
-                                pressed.forEach { it.consume() }
-                            } else if (twoFingersUsed) {
-                                // منع ترك نقطة حبر عند رفع أحد الإصبعين قبل الآخر
-                                pressed.forEach { it.consume() }
+                                val nextPan = clampPan(
+                                    if (centroid != Offset.Unspecified) {
+                                        (currentPan - centroid) * scaleChange + centroid + pan
+                                    } else {
+                                        currentPan + pan
+                                    },
+                                    newZ
+                                )
+                                internalZoom = newZ
+                                panOffset = nextPan
+                                currentOnZoomScaleChange?.invoke(newZ)
+                                currentOnViewportChanged(newZ, nextPan)
                             }
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+
+                        // عند رفع أحد الإصبعين لا نسمح بترك نقطة حبر
+                        if (twoFingersUsed) {
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+
+                        if (currentTextActive) {
+                            continue
+                        }
+
+                        val change = pressed.first()
+                        val isStylus = change.type == PointerType.Stylus || change.type == PointerType.Eraser
+                        val nowMs = System.currentTimeMillis()
+                        if (isStylus) {
+                            lastStylusEventTime = nowMs
+                        }
+
+                        // تجاهل راحة اليد بذكاء لمدة 900ms بعد استخدام القلم
+                        if (currentPalmRejection && !isStylus && (nowMs - lastStylusEventTime) < 900L) {
+                            continue
+                        }
+
+                        val sideButtonPressed = currentSideEraser &&
+                            (event.buttons.isSecondaryPressed ||
+                                event.buttons.isTertiaryPressed ||
+                                change.type == PointerType.Eraser)
+                        val resolvedTool = if (sideButtonPressed) PenTool.ERASER else currentTool
+                        val paperPt = screenToPaper(change.position)
+                        val pVal = if (currentPressure && isStylus) {
+                            change.pressure.coerceIn(0.22f, 1.5f)
+                        } else 0.72f
+
+                        if (!isDrawing) {
+                            effectiveTool = resolvedTool
+                            if (resolvedTool == PenTool.SELECT) {
+                                val hitRadius = 40f / currentZoom.coerceAtLeast(0.5f)
+                                val hit = currentStrokes.lastOrNull { stroke ->
+                                    stroke.points.any {
+                                        hypot(
+                                            it.x + stroke.offsetX - paperPt.x,
+                                            it.y + stroke.offsetY - paperPt.y
+                                        ) < hitRadius
+                                    }
+                                }
+                                selectedStrokeId = hit?.id
+                                lastDragPaperPos = paperPt
+                                isDrawing = hit != null
+                            } else if (resolvedTool == PenTool.ERASER) {
+                                eraseNearPoint(
+                                    paperPt.x,
+                                    paperPt.y,
+                                    32f / currentZoom.coerceAtLeast(0.5f),
+                                    currentStrokes,
+                                    currentOnStrokesChanged
+                                )
+                                isDrawing = true
+                            } else {
+                                activePoints.clear()
+                                activePoints.add(StrokePoint(paperPt.x, paperPt.y, pVal))
+                                isDrawing = true
+                                strokeVersion++
+                            }
+                            change.consume()
+                        } else {
+                            if (effectiveTool == PenTool.SELECT && selectedStrokeId != null) {
+                                val dx = paperPt.x - lastDragPaperPos.x
+                                val dy = paperPt.y - lastDragPaperPos.y
+                                lastDragPaperPos = paperPt
+                                currentOnStrokesChanged(
+                                    currentStrokes.map { s ->
+                                        if (s.id == selectedStrokeId) {
+                                            s.copy(offsetX = s.offsetX + dx, offsetY = s.offsetY + dy)
+                                        } else s
+                                    }
+                                )
+                            } else if (effectiveTool == PenTool.ERASER) {
+                                eraseNearPoint(
+                                    paperPt.x,
+                                    paperPt.y,
+                                    32f / currentZoom.coerceAtLeast(0.5f),
+                                    currentStrokes,
+                                    currentOnStrokesChanged
+                                )
+                            } else {
+                                change.historical.forEach { hist ->
+                                    val hPt = screenToPaper(hist.position)
+                                    activePoints.add(StrokePoint(hPt.x, hPt.y, pVal))
+                                }
+                                activePoints.add(StrokePoint(paperPt.x, paperPt.y, pVal))
+                                strokeVersion++
+                            }
+                            change.consume()
                         }
                     }
                 }
             }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(
-                    transformOrigin = TransformOrigin(0f, 0f),
-                    scaleX = zoomScale,
-                    scaleY = zoomScale,
-                    translationX = panOffset.x,
-                    translationY = panOffset.y
-                )
-                .padding(if (isOverlayMode) 0.dp else 14.dp)
-                .then(
-                    if (isOverlayMode) {
-                        Modifier
-                    } else {
-                        Modifier
-                            .shadow(elevation = 8.dp, shape = sheetShape)
-                            .clip(sheetShape)
-                            .border(1.dp, Color(0xFFCBD5E1), sheetShape)
-                            .background(Color(backgroundColor))
-                    }
-                )
-        ) {
-            // 1. طبقة قالب الورق + طبقة الحبر (Ink Layer)
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInteropFilter { event ->
-                        val pointerCount = event.pointerCount
-                        if (isMultiTouchGesture || pointerCount > 1) {
-                            activePoints.clear()
-                            isDrawing = false
-                            strokeVersion++
-                            return@pointerInteropFilter false
-                        }
+        // 1. طبقة الرسم الموحدة (ورقة الدفتر + القالب + الحبر) بنفس التحويل الدقيق
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            @Suppress("UNUSED_VARIABLE")
+            val renderTick = strokeVersion
 
-                        val toolType = event.getToolType(0)
-                        val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
-                            toolType == MotionEvent.TOOL_TYPE_ERASER
-                        val nowMs = System.currentTimeMillis()
-
-                        if (isStylus) {
-                            lastStylusEventTime = nowMs
-                        }
-
-                        // تجاهل راحة اليد بذكاء (لمسة عريضة أو أثناء استخدام القلم خلال آخر 900ms)
-                        if (palmRejectionEnabled && !isStylus) {
-                            val touchMajor = event.touchMajor
-                            val stylusCooldownActive = (nowMs - lastStylusEventTime) < 900L
-                            if (stylusCooldownActive || touchMajor > 65f) {
-                                return@pointerInteropFilter false
-                            }
-                        }
-
-                        if (isTextLayerActive) return@pointerInteropFilter false
-
-                        // دعم زر القلم الجانبي في Xiaomi Smart Pen كممحاة فورية
-                        val sideButtonPressed = stylusButtonEraserEnabled &&
-                            ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 ||
-                                (event.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0 ||
-                                toolType == MotionEvent.TOOL_TYPE_ERASER)
-
-                        val resolvedTool = if (sideButtonPressed) PenTool.ERASER else activeTool
-
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                effectiveTool = resolvedTool
-                                if (resolvedTool == PenTool.SELECT) {
-                                    val hit = strokes.lastOrNull { stroke ->
-                                        stroke.points.any {
-                                            hypot(
-                                                it.x + stroke.offsetX - event.x,
-                                                it.y + stroke.offsetY - event.y
-                                            ) < 40f
-                                        }
-                                    }
-                                    selectedStrokeId = hit?.id
-                                    lastDragOffset = Offset(event.x, event.y)
-                                    isDrawing = hit != null
-                                } else if (resolvedTool == PenTool.ERASER) {
-                                    eraseNearPoint(event.x, event.y, strokes, onStrokesChanged)
-                                    isDrawing = true
-                                } else {
-                                    activePoints.clear()
-                                    val p = if (pressureSensitivityEnabled && isStylus) {
-                                        event.pressure.coerceIn(0.2f, 1.5f)
-                                    } else 0.7f
-                                    activePoints.add(StrokePoint(event.x, event.y, p))
-                                    isDrawing = true
-                                    strokeVersion++
-                                }
-                                true
-                            }
-
-                            MotionEvent.ACTION_MOVE -> {
-                                if (!isDrawing) return@pointerInteropFilter false
-                                if (effectiveTool == PenTool.SELECT && selectedStrokeId != null) {
-                                    val dx = event.x - lastDragOffset.x
-                                    val dy = event.y - lastDragOffset.y
-                                    lastDragOffset = Offset(event.x, event.y)
-                                    onStrokesChanged(
-                                        strokes.map { s ->
-                                            if (s.id == selectedStrokeId) {
-                                                s.copy(offsetX = s.offsetX + dx, offsetY = s.offsetY + dy)
-                                            } else s
-                                        }
-                                    )
-                                } else if (effectiveTool == PenTool.ERASER) {
-                                    eraseNearPoint(event.x, event.y, strokes, onStrokesChanged)
-                                } else {
-                                    for (h in 0 until event.historySize) {
-                                        val hx = event.getHistoricalX(0, h)
-                                        val hy = event.getHistoricalY(0, h)
-                                        val hp = if (pressureSensitivityEnabled && isStylus) {
-                                            event.getHistoricalPressure(0, h).coerceIn(0.2f, 1.5f)
-                                        } else 0.7f
-                                        activePoints.add(StrokePoint(hx, hy, hp))
-                                    }
-                                    val p = if (pressureSensitivityEnabled && isStylus) {
-                                        event.pressure.coerceIn(0.2f, 1.5f)
-                                    } else 0.7f
-                                    activePoints.add(StrokePoint(event.x, event.y, p))
-                                    strokeVersion++
-                                }
-                                true
-                            }
-
-                            MotionEvent.ACTION_UP -> {
-                                if (isDrawing && effectiveTool != PenTool.ERASER && effectiveTool != PenTool.SELECT) {
-                                    if (activePoints.isNotEmpty()) {
-                                        val newStroke = InkStroke(
-                                            id = UUID.randomUUID().toString(),
-                                            tool = effectiveTool,
-                                            color = activeColor,
-                                            baseWidth = strokeWidth,
-                                            points = activePoints.toList()
-                                        )
-                                        onStrokesChanged(strokes + newStroke)
-                                    }
-                                }
-                                activePoints.clear()
-                                isDrawing = false
-                                strokeVersion++
-                                true
-                            }
-
-                            MotionEvent.ACTION_CANCEL -> {
-                                activePoints.clear()
-                                isDrawing = false
-                                strokeVersion++
-                                false
-                            }
-
-                            else -> false
-                        }
-                    }
-            ) {
-                @Suppress("UNUSED_VARIABLE")
-                val renderTick = strokeVersion
-
-                drawPageTemplate(template)
-                strokes.forEach { stroke ->
-                    drawInkStroke(stroke, isSelected = stroke.id == selectedStrokeId)
-                }
-                if (activePoints.isNotEmpty()) {
-                    drawInkStroke(
-                        InkStroke(
-                            id = "preview",
-                            tool = effectiveTool,
-                            color = activeColor,
-                            baseWidth = strokeWidth,
-                            points = activePoints
-                        ),
-                        isSelected = false
+            withTransform({
+                translate(left = panOffset.x, top = panOffset.y)
+                scale(scaleX = activeZoom, scaleY = activeZoom, pivot = Offset.Zero)
+            }) {
+                if (!isOverlayMode) {
+                    // ظل خفيف للورقة على المكتب
+                    drawRoundRect(
+                        color = Color(0x1C0F172A),
+                        topLeft = Offset(paperLeft + 4f, paperTop + 7f),
+                        size = Size(paperW, paperH),
+                        cornerRadius = CornerRadius(14f, 14f)
                     )
-                }
-            }
+                    // جسم الورقة
+                    drawRoundRect(
+                        color = Color(backgroundColor),
+                        topLeft = Offset(paperLeft, paperTop),
+                        size = Size(paperW, paperH),
+                        cornerRadius = CornerRadius(14f, 14f)
+                    )
+                    // إطار الورقة
+                    drawRoundRect(
+                        color = Color(0xFFCBD5E1),
+                        topLeft = Offset(paperLeft, paperTop),
+                        size = Size(paperW, paperH),
+                        cornerRadius = CornerRadius(14f, 14f),
+                        style = Stroke(width = 1.6f)
+                    )
 
-            // 2. طبقة النصوص المنسقة مع مقبض تحريك مخصص
-            textAnnotations.forEach { item ->
-                val isSelected = isTextLayerActive && selectedTextId == item.id
-                Column(
-                    modifier = Modifier
-                        .offset { IntOffset(item.x.roundToInt(), item.y.roundToInt()) }
-                        .then(
-                            if (isTextLayerActive) {
-                                Modifier
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) Color(0xFF0284C7) else Color(0x660284C7),
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .background(Color(0xE6FFFFFF), RoundedCornerShape(10.dp))
-                            } else Modifier
-                        )
-                        .padding(6.dp)
-                ) {
-                    if (isTextLayerActive) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DragIndicator,
-                                contentDescription = "تحريك",
-                                tint = Color(0xFF475569),
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .pointerInput(item.id) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            selectedTextId = item.id
-                                            onTextAnnotationsChanged(
-                                                textAnnotations.map {
-                                                    if (it.id == item.id) {
-                                                        it.copy(
-                                                            x = (it.x + dragAmount.x).coerceAtLeast(0f),
-                                                            y = (it.y + dragAmount.y).coerceAtLeast(0f)
-                                                        )
-                                                    } else it
-                                                }
-                                            )
-                                        }
-                                    }
+                    val clipShape = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                paperLeft,
+                                paperTop,
+                                paperLeft + paperW,
+                                paperTop + paperH,
+                                CornerRadius(14f, 14f)
                             )
-                            IconButton(
-                                onClick = {
-                                    onTextAnnotationsChanged(textAnnotations.filterNot { it.id == item.id })
-                                },
-                                modifier = Modifier.size(20.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "حذف", tint = Color(0xFFDC2626))
+                        )
+                    }
+                    clipPath(clipShape) {
+                        translate(left = paperLeft, top = paperTop) {
+                            drawPageTemplate(template, paperW, paperH)
+                            strokes.forEach { stroke ->
+                                drawInkStroke(stroke, isSelected = stroke.id == selectedStrokeId)
+                            }
+                            if (activePoints.isNotEmpty()) {
+                                drawInkStroke(
+                                    InkStroke(
+                                        id = "preview",
+                                        tool = effectiveTool,
+                                        color = activeColor,
+                                        baseWidth = strokeWidth,
+                                        points = activePoints
+                                    ),
+                                    isSelected = false
+                                )
                             }
                         }
                     }
-
-                    if (isTextLayerActive) {
-                        BasicTextField(
-                            value = item.text,
-                            onValueChange = { updated ->
-                                selectedTextId = item.id
-                                onTextAnnotationsChanged(
-                                    textAnnotations.map {
-                                        if (it.id == item.id) it.copy(text = updated) else it
-                                    }
-                                )
-                            },
-                            textStyle = TextStyle(
-                                color = Color(item.color),
-                                fontSize = item.fontSize.sp,
-                                fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
-                                fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
-                            )
-                        )
-                    } else {
-                        Text(
-                            text = item.text,
-                            color = Color(item.color),
-                            fontSize = item.fontSize.sp,
-                            fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
-                            fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
+                } else {
+                    strokes.forEach { stroke ->
+                        drawInkStroke(stroke, isSelected = stroke.id == selectedStrokeId)
+                    }
+                    if (activePoints.isNotEmpty()) {
+                        drawInkStroke(
+                            InkStroke(
+                                id = "preview",
+                                tool = effectiveTool,
+                                color = activeColor,
+                                baseWidth = strokeWidth,
+                                points = activePoints
+                            ),
+                            isSelected = false
                         )
                     }
                 }
             }
         }
 
-        // شريط التكبير والتصغير العائم لصفحات الدفتر
+        // 2. طبقة النصوص المنسقة مربوطة مباشرة بإحداثيات الورقة
+        textAnnotations.forEach { item ->
+            val isSelected = isTextLayerActive && selectedTextId == item.id
+            val sx = ((item.x + paperLeft) * activeZoom + panOffset.x).roundToInt()
+            val sy = ((item.y + paperTop) * activeZoom + panOffset.y).roundToInt()
+            Column(
+                modifier = Modifier
+                    .offset { IntOffset(sx, sy) }
+                    .then(
+                        if (isTextLayerActive) {
+                            Modifier
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) Color(0xFF0284C7) else Color(0x660284C7),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .background(Color(0xF2FFFFFF), RoundedCornerShape(10.dp))
+                        } else Modifier
+                    )
+                    .padding(6.dp)
+            ) {
+                if (isTextLayerActive) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DragIndicator,
+                            contentDescription = "تحريك",
+                            tint = Color(0xFF475569),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .pointerInput(item.id) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        selectedTextId = item.id
+                                        val z = currentZoom.coerceAtLeast(0.2f)
+                                        onTextAnnotationsChanged(
+                                            textAnnotations.map {
+                                                if (it.id == item.id) {
+                                                    it.copy(
+                                                        x = (it.x + dragAmount.x / z).coerceAtLeast(0f),
+                                                        y = (it.y + dragAmount.y / z).coerceAtLeast(0f)
+                                                    )
+                                                } else it
+                                            }
+                                        )
+                                    }
+                                }
+                        )
+                        IconButton(
+                            onClick = {
+                                onTextAnnotationsChanged(textAnnotations.filterNot { it.id == item.id })
+                            },
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "حذف", tint = Color(0xFFDC2626))
+                        }
+                    }
+                }
+
+                if (isTextLayerActive) {
+                    BasicTextField(
+                        value = item.text,
+                        onValueChange = { updated ->
+                            selectedTextId = item.id
+                            onTextAnnotationsChanged(
+                                textAnnotations.map {
+                                    if (it.id == item.id) it.copy(text = updated) else it
+                                }
+                            )
+                        },
+                        textStyle = TextStyle(
+                            color = Color(item.color),
+                            fontSize = (item.fontSize * activeZoom.coerceIn(0.7f, 1.5f)).sp,
+                            fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
+                            fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
+                        )
+                    )
+                } else {
+                    Text(
+                        text = item.text,
+                        color = Color(item.color),
+                        fontSize = (item.fontSize * activeZoom.coerceIn(0.7f, 1.5f)).sp,
+                        fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
+                    )
+                }
+            }
+        }
+
+        // شريط التكبير الاختياري (مخفي عندما تكون عناصر التكبير في الشريط العلوي)
         if (showZoomControls) {
             Surface(
-                tonalElevation = 4.dp,
+                color = Color.White,
+                tonalElevation = 2.dp,
                 shadowElevation = 4.dp,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(18.dp)
+                    .padding(16.dp)
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = {
-                        zoomScale = (zoomScale - 0.2f).coerceAtLeast(0.6f)
-                        onViewportTransformChanged(zoomScale, panOffset)
+                        val next = (activeZoom - 0.15f).coerceAtLeast(0.55f)
+                        internalZoom = next
+                        onZoomScaleChange?.invoke(next)
+                        onViewportTransformChanged(next, panOffset)
                     }) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "تصغير")
+                        Icon(Icons.Default.ZoomOut, contentDescription = "تصغير", tint = Color(0xFF334155))
                     }
                     TextButton(onClick = {
-                        zoomScale = 1f
+                        internalZoom = 1f
                         panOffset = Offset.Zero
-                        onViewportTransformChanged(zoomScale, panOffset)
+                        onZoomScaleChange?.invoke(1f)
+                        onViewportTransformChanged(1f, Offset.Zero)
                     }) {
-                        Text("${(zoomScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "${(activeZoom * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF0F172A)
+                        )
                     }
                     IconButton(onClick = {
-                        zoomScale = (zoomScale + 0.2f).coerceAtMost(3.0f)
-                        onViewportTransformChanged(zoomScale, panOffset)
+                        val next = (activeZoom + 0.15f).coerceAtMost(3.5f)
+                        internalZoom = next
+                        onZoomScaleChange?.invoke(next)
+                        onViewportTransformChanged(next, panOffset)
                     }) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "تكبير")
+                        Icon(Icons.Default.ZoomIn, contentDescription = "تكبير", tint = Color(0xFF334155))
                     }
                 }
             }
@@ -489,12 +566,13 @@ fun StylusDrawingCanvas(
 private fun eraseNearPoint(
     x: Float,
     y: Float,
+    radius: Float,
     strokes: List<InkStroke>,
     onStrokesChanged: (List<InkStroke>) -> Unit
 ) {
     val filtered = strokes.filterNot { stroke ->
         stroke.points.any { pt ->
-            hypot(pt.x + stroke.offsetX - x, pt.y + stroke.offsetY - y) < 30f
+            hypot(pt.x + stroke.offsetX - x, pt.y + stroke.offsetY - y) < radius
         }
     }
     if (filtered.size != strokes.size) {
@@ -502,7 +580,7 @@ private fun eraseNearPoint(
     }
 }
 
-private fun DrawScope.drawPageTemplate(template: PageTemplate) {
+private fun DrawScope.drawPageTemplate(template: PageTemplate, width: Float, height: Float) {
     val lineColor = Color(0xFFDCE3EE)
     val accentLineColor = Color(0xFFFCA5A5)
     val minorGridColor = Color(0xFFEAF0F7)
@@ -513,8 +591,8 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
         PageTemplate.RULED -> {
             val step = 56f
             var y = step * 1.5f
-            while (y < size.height) {
-                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+            while (y < height) {
+                drawLine(lineColor, Offset(0f, y), Offset(width, y), strokeWidth = 1.5f)
                 y += step
             }
         }
@@ -522,24 +600,24 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
         PageTemplate.RULED_MARGIN -> {
             val step = 56f
             var y = step * 1.5f
-            while (y < size.height) {
-                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+            while (y < height) {
+                drawLine(lineColor, Offset(0f, y), Offset(width, y), strokeWidth = 1.5f)
                 y += step
             }
             val marginX = 120f
-            drawLine(accentLineColor, Offset(marginX, 0f), Offset(marginX, size.height), strokeWidth = 2.5f)
+            drawLine(accentLineColor, Offset(marginX, 0f), Offset(marginX, height), strokeWidth = 2.5f)
         }
 
         PageTemplate.GRID -> {
             val step = 48f
             var x = step
-            while (x < size.width) {
-                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.2f)
+            while (x < width) {
+                drawLine(lineColor, Offset(x, 0f), Offset(x, height), strokeWidth = 1.2f)
                 x += step
             }
             var y = step
-            while (y < size.height) {
-                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.2f)
+            while (y < height) {
+                drawLine(lineColor, Offset(0f, y), Offset(width, y), strokeWidth = 1.2f)
                 y += step
             }
         }
@@ -547,9 +625,9 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
         PageTemplate.DOTS -> {
             val step = 44f
             var y = step
-            while (y < size.height) {
+            while (y < height) {
                 var x = step
-                while (x < size.width) {
+                while (x < width) {
                     drawCircle(Color(0xFF94A3B8), radius = 2.4f, center = Offset(x, y))
                     x += step
                 }
@@ -561,10 +639,10 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
             val staffSpacing = 18f
             val groupGap = 90f
             var y = 80f
-            while (y + staffSpacing * 4 < size.height) {
+            while (y + staffSpacing * 4 < height) {
                 for (i in 0..4) {
                     val ly = y + i * staffSpacing
-                    drawLine(Color(0xFF64748B), Offset(40f, ly), Offset(size.width - 40f, ly), strokeWidth = 1.6f)
+                    drawLine(Color(0xFF64748B), Offset(40f, ly), Offset(width - 40f, ly), strokeWidth = 1.6f)
                 }
                 y += staffSpacing * 4 + groupGap
             }
@@ -574,23 +652,23 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
             val minor = 24f
             val major = 120f
             var x = 0f
-            while (x < size.width) {
+            while (x < width) {
                 val isMajor = (x % major) < 1f
                 drawLine(
                     if (isMajor) Color(0xFF93C5FD) else minorGridColor,
                     Offset(x, 0f),
-                    Offset(x, size.height),
+                    Offset(x, height),
                     strokeWidth = if (isMajor) 2f else 1f
                 )
                 x += minor
             }
             var y = 0f
-            while (y < size.height) {
+            while (y < height) {
                 val isMajor = (y % major) < 1f
                 drawLine(
                     if (isMajor) Color(0xFF93C5FD) else minorGridColor,
                     Offset(0f, y),
-                    Offset(size.width, y),
+                    Offset(width, y),
                     strokeWidth = if (isMajor) 2f else 1f
                 )
                 y += minor
