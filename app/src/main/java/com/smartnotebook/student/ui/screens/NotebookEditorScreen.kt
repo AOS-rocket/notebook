@@ -94,6 +94,7 @@ fun NotebookEditorScreen(
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize) }
     var eraserMode by remember { mutableStateOf(EraserMode.PARTIAL) }
+    var stabilizerLevel by remember { mutableIntStateOf(0) }
     var colorSelectTick by remember { mutableIntStateOf(0) }
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
@@ -299,8 +300,20 @@ fun NotebookEditorScreen(
                             value = strokeWidth,
                             onValueChange = { strokeWidth = it },
                             valueRange = 2f..24f,
-                            modifier = Modifier.width(160.dp)
+                            modifier = Modifier.width(140.dp)
                         )
+                        if (!isTextLayerActive && (activeTool == PenTool.PEN || activeTool == PenTool.PENCIL || activeTool == PenTool.HIGHLIGHTER)) {
+                            Spacer(Modifier.width(8.dp))
+                            Text("ثبات الخط", style = MaterialTheme.typography.labelMedium)
+                            Slider(
+                                value = stabilizerLevel.toFloat(),
+                                onValueChange = { stabilizerLevel = it.toInt().coerceIn(0, 10) },
+                                valueRange = 0f..10f,
+                                steps = 9,
+                                modifier = Modifier.width(100.dp)
+                            )
+                            Text("$stabilizerLevel", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -329,6 +342,7 @@ fun NotebookEditorScreen(
                         isTextLayerActive = isTextLayerActive,
                         isPageLocked = isPageLocked,
                         eraserMode = eraserMode,
+                        stabilizerLevel = stabilizerLevel,
                         colorSelectTick = colorSelectTick,
                         onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
                         onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) },

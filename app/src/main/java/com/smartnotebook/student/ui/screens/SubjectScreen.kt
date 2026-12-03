@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,10 +86,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -122,11 +125,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import kotlinx.coroutines.delay
 import com.smartnotebook.student.R
 import com.smartnotebook.student.data.local.entity.VideoType
 import com.smartnotebook.student.data.repository.NotebookRepository
@@ -175,12 +181,15 @@ fun SubjectScreen(
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
     var colorSelectTick by remember { mutableIntStateOf(0) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize.coerceIn(2f, 20f)) }
+    var stabilizerLevel by remember { mutableIntStateOf(0) }
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var resetZoomTrigger by remember { mutableIntStateOf(0) }
     var pagePanOffset by remember { mutableStateOf(Offset.Zero) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
+    val videoPositionCache = remember { mutableStateMapOf<Long, Long>() }
+    val pdfScrollCache = remember { mutableStateMapOf<Long, Pair<Int, Int>>() }
 
     var showTemplateMenu by remember { mutableStateOf(false) }
     var showNotebookMenu by remember { mutableStateOf(false) }
@@ -821,6 +830,32 @@ fun SubjectScreen(
                             fontSize = 11.sp,
                             color = Color(0xFF475569)
                         )
+
+                        if (!isTextLayerActive && (activeTool == PenTool.PEN || activeTool == PenTool.PENCIL || activeTool == PenTool.HIGHLIGHTER)) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "ثبات الخط",
+                                fontSize = 12.sp,
+                                color = Color(0xFF475569)
+                            )
+                            Slider(
+                                value = stabilizerLevel.toFloat(),
+                                onValueChange = { stabilizerLevel = it.roundToInt().coerceIn(0, 10) },
+                                valueRange = 0f..10f,
+                                steps = 9,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFF0D9488),
+                                    activeTrackColor = Color(0xFF0D9488)
+                                ),
+                                modifier = Modifier.width(96.dp).height(26.dp)
+                            )
+                            Text(
+                                text = "$stabilizerLevel",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (stabilizerLevel > 0) Color(0xFF0F766E) else Color(0xFF64748B)
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 1.dp)
@@ -867,6 +902,7 @@ fun SubjectScreen(
                                 isTextLayerActive = isTextLayerActive,
                                 isPageLocked = isPageLocked,
                                 eraserMode = eraserMode,
+                                stabilizerLevel = stabilizerLevel,
                                 colorSelectTick = colorSelectTick,
                                 showZoomControls = false,
                                 zoomScale = zoomScale,
@@ -921,33 +957,88 @@ fun SubjectScreen(
                         if (activeVideo != null) {
                             if (activeVideo.type == VideoType.YOUTUBE) {
                                 val ytId = NotebookRepository.extractYouTubeId(activeVideo.url)
-                                AndroidView(
-                                    factory = { ctx ->
-                                        YouTubePlayerView(ctx).apply {
-                                            layoutParams = ViewGroup.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.MATCH_PARENT
-                                            )
-                                            lifecycleOwner.lifecycle.addObserver(this)
-                                            addYouTubePlayerListener(object : AbstractYouTubePlayerListener() {
-                                                override fun onReady(youTubePlayer: YouTubePlayer) {
-                                                    youTubePlayer.cueVideo(ytId, activeVideo.lastPosition / 1000f)
-                                                }
-                                            })
+                                androidx.compose.runtime.key(activeVideo.id, activeVideo.url) {
+                                    var ytViewRef by remember { mutableStateOf<YouTubePlayerView?>(null) }
+                                    DisposableEffect(activeVideo.id) {
+                                        onDispose {
+                                            videoPositionCache[activeVideo.id]?.let { savedMs ->
+                                                viewModel.updateVideoPosition(activeVideo, savedMs)
+                                            }
+                                            ytViewRef?.let { view ->
+                                                lifecycleOwner.lifecycle.removeObserver(view)
+                                                view.release()
+                                            }
+                                            ytViewRef = null
                                         }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                    }
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            val startSec = ((videoPositionCache[activeVideo.id] ?: activeVideo.lastPosition) / 1000f).coerceAtLeast(0f)
+                                            YouTubePlayerView(ctx).apply {
+                                                layoutParams = ViewGroup.LayoutParams(
+                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                                )
+                                                lifecycleOwner.lifecycle.addObserver(this)
+                                                addYouTubePlayerListener(object : AbstractYouTubePlayerListener() {
+                                                    override fun onReady(youTubePlayer: YouTubePlayer) {
+                                                        youTubePlayer.cueVideo(ytId, startSec)
+                                                    }
+
+                                                    override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                                                        val ms = (second * 1000f).toLong()
+                                                        if (ms > 0L) {
+                                                            videoPositionCache[activeVideo.id] = ms
+                                                        }
+                                                    }
+
+                                                    override fun onStateChange(
+                                                        youTubePlayer: YouTubePlayer,
+                                                        state: PlayerConstants.PlayerState
+                                                    ) {
+                                                        if (state == PlayerConstants.PlayerState.PAUSED || state == PlayerConstants.PlayerState.ENDED) {
+                                                            videoPositionCache[activeVideo.id]?.let { savedMs ->
+                                                                viewModel.updateVideoPosition(activeVideo, savedMs)
+                                                            }
+                                                        }
+                                                    }
+                                                })
+                                                ytViewRef = this
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             } else {
-                                val exo = remember(activeVideo.uri) {
+                                val initialPos = videoPositionCache[activeVideo.id] ?: activeVideo.lastPosition
+                                val exo = remember(activeVideo.id, activeVideo.uri) {
                                     ExoPlayer.Builder(context).build().apply {
                                         setMediaItem(MediaItem.fromUri(Uri.parse(activeVideo.uri)))
-                                        seekTo(activeVideo.lastPosition)
+                                        if (initialPos > 0L) seekTo(initialPos)
                                         prepare()
                                     }
                                 }
-                                DisposableEffect(exo) {
-                                    onDispose { exo.release() }
+                                LaunchedEffect(exo, activeVideo.id) {
+                                    while (true) {
+                                        delay(400L)
+                                        val pos = exo.currentPosition
+                                        if (pos > 0L || (exo.playbackState == Player.STATE_READY && exo.isPlaying)) {
+                                            videoPositionCache[activeVideo.id] = pos
+                                        }
+                                    }
+                                }
+                                DisposableEffect(exo, activeVideo.id) {
+                                    onDispose {
+                                        val pos = exo.currentPosition
+                                        val finalPos = if (pos > 0L || exo.playbackState == Player.STATE_ENDED) {
+                                            pos
+                                        } else {
+                                            videoPositionCache[activeVideo.id] ?: activeVideo.lastPosition
+                                        }
+                                        videoPositionCache[activeVideo.id] = finalPos
+                                        viewModel.updateVideoPosition(activeVideo, finalPos)
+                                        exo.release()
+                                    }
                                 }
                                 AndroidView(
                                     factory = { ctx ->
@@ -958,6 +1049,9 @@ fun SubjectScreen(
                                         ) as PlayerView).apply {
                                             player = exo
                                         }
+                                    },
+                                    update = { pv ->
+                                        if (pv.player !== exo) pv.player = exo
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1069,7 +1163,11 @@ fun SubjectScreen(
                                     }
                                     if (activeVideo != null) {
                                         IconButton(
-                                            onClick = { onOpenVideo(activeVideo.id) },
+                                            onClick = {
+                                                val cached = videoPositionCache[activeVideo.id]
+                                                if (cached != null) viewModel.updateVideoPosition(activeVideo, cached)
+                                                onOpenVideo(activeVideo.id)
+                                            },
                                             modifier = Modifier.size(24.dp)
                                         ) {
                                             Icon(Icons.Default.OpenInFull, contentDescription = "ملء الشاشة", tint = Color.White, modifier = Modifier.size(14.dp))
@@ -1082,7 +1180,14 @@ fun SubjectScreen(
                                         Icon(Icons.Default.LockOpen, contentDescription = "تثبيت", tint = Color.White, modifier = Modifier.size(14.dp))
                                     }
                                     IconButton(
-                                        onClick = { showFloatingVideo = false },
+                                        onClick = {
+                                            if (activeVideo != null) {
+                                                videoPositionCache[activeVideo.id]?.let { savedMs ->
+                                                    viewModel.updateVideoPosition(activeVideo, savedMs)
+                                                }
+                                            }
+                                            showFloatingVideo = false
+                                        },
                                         modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(Icons.Default.VisibilityOff, contentDescription = "إخفاء", tint = Color.White, modifier = Modifier.size(14.dp))
@@ -1175,33 +1280,55 @@ fun SubjectScreen(
                     ) {
                         val renderer = floatingRendererHolder?.second
                         if (activePdf != null && renderer != null && renderer.pageCount > 0) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                items((0 until renderer.pageCount).toList()) { pageIdx ->
-                                    val bmp = remember(floatingRendererHolder, pageIdx) {
-                                        runCatching {
-                                            renderer.openPage(pageIdx).use { p ->
-                                                Bitmap.createBitmap(
-                                                    (p.width * 1.6f).roundToInt().coerceAtLeast(1),
-                                                    (p.height * 1.6f).roundToInt().coerceAtLeast(1),
-                                                    Bitmap.Config.ARGB_8888
-                                                ).also { b ->
-                                                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                                }
-                                            }
-                                        }.getOrNull()
+                            androidx.compose.runtime.key(activePdf.id) {
+                                val cachedScroll = pdfScrollCache[activePdf.id]
+                                val initialIdx = (cachedScroll?.first ?: activePdf.lastPage).coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+                                val initialOff = (cachedScroll?.second ?: 0).coerceAtLeast(0)
+                                val pdfListState = rememberLazyListState(
+                                    initialFirstVisibleItemIndex = initialIdx,
+                                    initialFirstVisibleItemScrollOffset = initialOff
+                                )
+                                LaunchedEffect(pdfListState.firstVisibleItemIndex, pdfListState.firstVisibleItemScrollOffset) {
+                                    pdfScrollCache[activePdf.id] =
+                                        pdfListState.firstVisibleItemIndex to pdfListState.firstVisibleItemScrollOffset
+                                }
+                                DisposableEffect(activePdf.id) {
+                                    onDispose {
+                                        val idx = pdfListState.firstVisibleItemIndex
+                                        val off = pdfListState.firstVisibleItemScrollOffset
+                                        pdfScrollCache[activePdf.id] = idx to off
+                                        viewModel.updatePdfLastPage(activePdf, idx)
                                     }
-                                    bmp?.let {
-                                        Image(
-                                            bitmap = it.asImageBitmap(),
-                                            contentDescription = "صفحة ${pageIdx + 1}",
-                                            contentScale = ContentScale.FillWidth,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(Color.White)
-                                        )
+                                }
+                                LazyColumn(
+                                    state = pdfListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    items((0 until renderer.pageCount).toList()) { pageIdx ->
+                                        val bmp = remember(floatingRendererHolder, pageIdx) {
+                                            runCatching {
+                                                renderer.openPage(pageIdx).use { p ->
+                                                    Bitmap.createBitmap(
+                                                        (p.width * 1.6f).roundToInt().coerceAtLeast(1),
+                                                        (p.height * 1.6f).roundToInt().coerceAtLeast(1),
+                                                        Bitmap.Config.ARGB_8888
+                                                    ).also { b ->
+                                                        p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                                    }
+                                                }
+                                            }.getOrNull()
+                                        }
+                                        bmp?.let {
+                                            Image(
+                                                bitmap = it.asImageBitmap(),
+                                                contentDescription = "صفحة ${pageIdx + 1}",
+                                                contentScale = ContentScale.FillWidth,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(Color.White)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1308,7 +1435,12 @@ fun SubjectScreen(
                                     }
                                     if (activePdf != null) {
                                         IconButton(
-                                            onClick = { onOpenPdf(activePdf.id) },
+                                            onClick = {
+                                                pdfScrollCache[activePdf.id]?.first?.let { idx ->
+                                                    viewModel.updatePdfLastPage(activePdf, idx)
+                                                }
+                                                onOpenPdf(activePdf.id)
+                                            },
                                             modifier = Modifier.size(24.dp)
                                         ) {
                                             Icon(Icons.Default.OpenInFull, contentDescription = "ملء الشاشة", tint = Color.White, modifier = Modifier.size(14.dp))
@@ -1321,7 +1453,14 @@ fun SubjectScreen(
                                         Icon(Icons.Default.LockOpen, contentDescription = "تثبيت", tint = Color.White, modifier = Modifier.size(14.dp))
                                     }
                                     IconButton(
-                                        onClick = { showFloatingPdf = false },
+                                        onClick = {
+                                            if (activePdf != null) {
+                                                pdfScrollCache[activePdf.id]?.first?.let { idx ->
+                                                    viewModel.updatePdfLastPage(activePdf, idx)
+                                                }
+                                            }
+                                            showFloatingPdf = false
+                                        },
                                         modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(Icons.Default.VisibilityOff, contentDescription = "إخفاء", tint = Color.White, modifier = Modifier.size(14.dp))

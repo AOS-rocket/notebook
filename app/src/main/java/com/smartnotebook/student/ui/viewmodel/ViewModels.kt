@@ -271,6 +271,12 @@ class SubjectViewModel @Inject constructor(
         viewModelScope.launch { repository.addPdf(subjectId, name, uri) }
     }
 
+    fun updatePdfLastPage(pdf: PdfFileEntity, pageIndex: Int) {
+        val clamped = pageIndex.coerceAtLeast(0)
+        if (pdf.lastPage == clamped) return
+        viewModelScope.launch { repository.savePdfLastPage(pdf.id, clamped) }
+    }
+
     fun deletePdf(pdf: PdfFileEntity) {
         viewModelScope.launch { repository.deletePdf(pdf) }
     }
@@ -281,6 +287,11 @@ class SubjectViewModel @Inject constructor(
 
     fun addLocalVideo(uri: String, title: String, playlist: String) {
         viewModelScope.launch { repository.addLocalVideo(subjectId, uri, title, playlist) }
+    }
+
+    fun updateVideoPosition(video: VideoItemEntity, positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        viewModelScope.launch { repository.saveVideoPosition(video.id, clamped) }
     }
 
     fun deleteVideo(video: VideoItemEntity) {

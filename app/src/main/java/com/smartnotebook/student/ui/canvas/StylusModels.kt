@@ -48,7 +48,9 @@ data class InkStroke(
     val baseWidth: Float,
     val points: List<StrokePoint>,
     val offsetX: Float = 0f,
-    val offsetY: Float = 0f
+    val offsetY: Float = 0f,
+    val cutStart: Boolean = false,
+    val cutEnd: Boolean = false
 )
 
 @Serializable
