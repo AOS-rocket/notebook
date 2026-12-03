@@ -16,8 +16,8 @@ android {
         applicationId = "com.smartnotebook.student"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -25,8 +25,22 @@ android {
         }
     }
 
+    signingConfigs {
+        create("persistent") {
+            storeFile = file("debug-shared.p12")
+            storePassword = project.findProperty("SMARTNOTEBOOK_STORE_PASS")?.toString() ?: "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = project.findProperty("SMARTNOTEBOOK_KEY_PASS")?.toString() ?: "android"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("persistent")
+        }
         release {
+            signingConfig = signingConfigs.getByName("persistent")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

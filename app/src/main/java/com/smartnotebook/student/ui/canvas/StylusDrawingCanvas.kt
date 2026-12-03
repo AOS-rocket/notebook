@@ -125,6 +125,8 @@ fun StylusDrawingCanvas(
     stylusButtonEraserEnabled: Boolean,
     isTextLayerActive: Boolean,
     isPageLocked: Boolean = false,
+    eraserMode: EraserMode = EraserMode.PARTIAL,
+    colorSelectTick: Int = 0,
     onStrokesChanged: (List<InkStroke>) -> Unit,
     onTextAnnotationsChanged: (List<TextAnnotation>) -> Unit,
     modifier: Modifier = Modifier,
@@ -243,10 +245,23 @@ fun StylusDrawingCanvas(
         onViewportTransformChanged(activeZoom, clamped)
     }
 
+    LaunchedEffect(colorSelectTick) {
+        if (colorSelectTick > 0 && isTextLayerActive && selectedTextId != null) {
+            val updated = localTexts.map { t ->
+                if (t.id == selectedTextId) t.copy(color = activeColor) else t
+            }
+            if (updated != localTexts) {
+                localTexts = updated
+                onTextAnnotationsChanged(updated)
+            }
+        }
+    }
+
     val currentLocalStrokes by rememberUpdatedState(localStrokes)
     val currentLocalTexts by rememberUpdatedState(localTexts)
     val currentLocalImages by rememberUpdatedState(localImages)
     val currentTool by rememberUpdatedState(activeTool)
+    val currentEraserMode by rememberUpdatedState(eraserMode)
     val currentColor by rememberUpdatedState(activeColor)
     val currentWidth by rememberUpdatedState(strokeWidth)
     val currentPalmRejection by rememberUpdatedState(palmRejectionEnabled)
@@ -477,10 +492,14 @@ fun StylusDrawingCanvas(
                                     isDrawing = chosenStroke != null || textHit != null || imageHit != null
                                     strokeVersion++
                                 } else if (resolvedTool == PenTool.ERASER) {
-                                    val r = 32f / currentZoom.coerceAtLeast(0.5f)
-                                    val filtered = eraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
-                                    if (filtered.size != currentLocalStrokes.size) {
-                                        localStrokes = filtered
+                                    val r = ((currentWidth * 2.8f).coerceIn(18f, 68f)) / currentZoom.coerceAtLeast(0.5f)
+                                    val updated = if (currentEraserMode == EraserMode.PARTIAL) {
+                                        partiallyEraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
+                                    } else {
+                                        eraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
+                                    }
+                                    if (updated != currentLocalStrokes) {
+                                        localStrokes = updated
                                         eraserDirty = true
                                         strokeVersion++
                                     }
@@ -500,10 +519,14 @@ fun StylusDrawingCanvas(
                                     activeSelectionDelta += Offset(dx, dy)
                                     strokeVersion++
                                 } else if (effectiveTool == PenTool.ERASER) {
-                                    val r = 32f / currentZoom.coerceAtLeast(0.5f)
-                                    val filtered = eraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
-                                    if (filtered.size != currentLocalStrokes.size) {
-                                        localStrokes = filtered
+                                    val r = ((currentWidth * 2.8f).coerceIn(18f, 68f)) / currentZoom.coerceAtLeast(0.5f)
+                                    val updated = if (currentEraserMode == EraserMode.PARTIAL) {
+                                        partiallyEraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
+                                    } else {
+                                        eraseStrokesNearPoint(paperPt.x, paperPt.y, r, currentLocalStrokes)
+                                    }
+                                    if (updated != currentLocalStrokes) {
+                                        localStrokes = updated
                                         eraserDirty = true
                                         strokeVersion++
                                     }
@@ -940,6 +963,7 @@ private fun PaperTextAnnotationItem(
     var draftText by remember(item.id) { mutableStateOf(item.text) }
     var isFocused by remember(item.id) { mutableStateOf(false) }
     var isDeleted by remember(item.id) { mutableStateOf(false) }
+    var showColorPalette by remember(item.id) { mutableStateOf(false) }
 
     val latestItemText by rememberUpdatedState(item.text)
     val latestOnCommit by rememberUpdatedState(onCommitText)
@@ -1178,6 +1202,20 @@ private fun PaperTextAnnotationItem(
                             Text("I", fontSize = 11.sp, color = Color.White, fontStyle = FontStyle.Italic)
                         }
 
+                        // اختيار لون النص
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(item.color))
+                                .border(1.5.dp, Color.White, CircleShape)
+                                .clickable {
+                                    onSelect()
+                                    showColorPalette = !showColorPalette
+                                }
+                        )
+
                         // حذف
                         Box(
                             modifier = Modifier
@@ -1194,6 +1232,49 @@ private fun PaperTextAnnotationItem(
                                 tint = Color(0xFFFCA5A5),
                                 modifier = Modifier.size(14.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            if (showColorPalette) {
+                val paletteOffsetY = if (item.y < 42f) 78.dp else (-98).dp
+                CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                    Surface(
+                        color = Color(0xFF0F172A),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(y = paletteOffsetY)
+                    ) {
+                        androidx.compose.foundation.layout.Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(8.dp)
+                        ) {
+                            NotebookPalette.colors16.chunked(8).forEach { rowColors ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    rowColors.forEach { hex ->
+                                        val selectedColor = item.color == hex
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(hex))
+                                                .border(
+                                                    width = if (selectedColor) 2.dp else 1.dp,
+                                                    color = if (selectedColor) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.7f),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    onSelect()
+                                                    onUpdateStyle { it.copy(color = hex) }
+                                                    showColorPalette = false
+                                                }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1288,6 +1369,181 @@ private fun eraseStrokesNearPoint(
     return strokes.filterNot { stroke ->
         isPointNearStroke(stroke, x, y, radius, allowInsideShape = false)
     }
+}
+
+private fun sampleSegmentPoints(
+    x1: Float,
+    y1: Float,
+    p1: Float,
+    x2: Float,
+    y2: Float,
+    p2: Float,
+    step: Float
+): List<StrokePoint> {
+    val dist = hypot(x2 - x1, y2 - y1)
+    val count = (dist / step).toInt().coerceAtLeast(1)
+    val out = ArrayList<StrokePoint>(count + 1)
+    for (i in 0..count) {
+        val t = i / count.toFloat()
+        out.add(
+            StrokePoint(
+                x = x1 + (x2 - x1) * t,
+                y = y1 + (y2 - y1) * t,
+                pressure = p1 + (p2 - p1) * t
+            )
+        )
+    }
+    return out
+}
+
+private fun strokeToDensePaths(stroke: InkStroke, step: Float): List<List<StrokePoint>> {
+    if (stroke.points.isEmpty()) return emptyList()
+    val dx = stroke.offsetX
+    val dy = stroke.offsetY
+    val first = stroke.points.first()
+    val last = stroke.points.last()
+
+    return when (stroke.tool) {
+        PenTool.LINE -> listOf(
+            sampleSegmentPoints(first.x + dx, first.y + dy, 0.72f, last.x + dx, last.y + dy, 0.72f, step)
+        )
+
+        PenTool.ARROW -> {
+            val sx = first.x + dx
+            val sy = first.y + dy
+            val ex = last.x + dx
+            val ey = last.y + dy
+            val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+            val headLen = stroke.baseWidth * 4f + 12f
+            val a1 = angle - Math.toRadians(28.0)
+            val a2 = angle + Math.toRadians(28.0)
+            listOf(
+                sampleSegmentPoints(sx, sy, 0.72f, ex, ey, 0.72f, step),
+                sampleSegmentPoints(ex, ey, 0.72f, ex - (headLen * cos(a1)).toFloat(), ey - (headLen * sin(a1)).toFloat(), 0.72f, step),
+                sampleSegmentPoints(ex, ey, 0.72f, ex - (headLen * cos(a2)).toFloat(), ey - (headLen * sin(a2)).toFloat(), 0.72f, step)
+            )
+        }
+
+        PenTool.RECTANGLE -> {
+            val left = minOf(first.x, last.x) + dx
+            val right = maxOf(first.x, last.x) + dx
+            val top = minOf(first.y, last.y) + dy
+            val bottom = maxOf(first.y, last.y) + dy
+            val loop = ArrayList<StrokePoint>()
+            loop.addAll(sampleSegmentPoints(left, top, 0.72f, right, top, 0.72f, step))
+            loop.addAll(sampleSegmentPoints(right, top, 0.72f, right, bottom, 0.72f, step).drop(1))
+            loop.addAll(sampleSegmentPoints(right, bottom, 0.72f, left, bottom, 0.72f, step).drop(1))
+            loop.addAll(sampleSegmentPoints(left, bottom, 0.72f, left, top, 0.72f, step).drop(1))
+            listOf(loop)
+        }
+
+        PenTool.CIRCLE -> {
+            val cx = (first.x + last.x) * 0.5f + dx
+            val cy = (first.y + last.y) * 0.5f + dy
+            val rx = (abs(last.x - first.x) * 0.5f).coerceAtLeast(4f)
+            val ry = (abs(last.y - first.y) * 0.5f).coerceAtLeast(4f)
+            val pts = (0..72).map { idx ->
+                val theta = (idx / 72.0) * Math.PI * 2.0
+                StrokePoint(
+                    x = cx + (rx * cos(theta)).toFloat(),
+                    y = cy + (ry * sin(theta)).toFloat(),
+                    pressure = 0.72f
+                )
+            }
+            listOf(pts)
+        }
+
+        else -> {
+            if (stroke.points.size == 1) {
+                listOf(listOf(StrokePoint(first.x + dx, first.y + dy, first.pressure)))
+            } else {
+                val dense = ArrayList<StrokePoint>(stroke.points.size * 2)
+                for (i in 0 until stroke.points.lastIndex) {
+                    val p0 = stroke.points[i]
+                    val p1 = stroke.points[i + 1]
+                    val seg = sampleSegmentPoints(
+                        p0.x + dx,
+                        p0.y + dy,
+                        p0.pressure,
+                        p1.x + dx,
+                        p1.y + dy,
+                        p1.pressure,
+                        step
+                    )
+                    if (i == 0) dense.addAll(seg) else dense.addAll(seg.drop(1))
+                }
+                listOf(dense)
+            }
+        }
+    }
+}
+
+private fun partiallyEraseStrokesNearPoint(
+    x: Float,
+    y: Float,
+    radius: Float,
+    strokes: List<InkStroke>
+): List<InkStroke> {
+    var anyChanged = false
+    val result = ArrayList<InkStroke>(strokes.size)
+    val step = (radius * 0.35f).coerceIn(4f, 10f)
+
+    for (stroke in strokes) {
+        if (!isPointNearStroke(stroke, x, y, radius, allowInsideShape = false)) {
+            result.add(stroke)
+            continue
+        }
+
+        val r = radius + stroke.baseWidth * 0.4f
+        val rSq = r * r
+        val densePaths = strokeToDensePaths(stroke, step)
+        var strokeHit = false
+        val splitTool = when (stroke.tool) {
+            PenTool.HIGHLIGHTER, PenTool.PENCIL -> stroke.tool
+            else -> PenTool.PEN
+        }
+        val survivingRuns = ArrayList<List<StrokePoint>>()
+
+        for (pathPts in densePaths) {
+            var currentRun = ArrayList<StrokePoint>()
+            for (pt in pathPts) {
+                val dx = pt.x - x
+                val dy = pt.y - y
+                if (dx * dx + dy * dy <= rSq) {
+                    strokeHit = true
+                    if (currentRun.size >= 2) {
+                        survivingRuns.add(currentRun)
+                    }
+                    currentRun = ArrayList()
+                } else {
+                    currentRun.add(pt)
+                }
+            }
+            if (currentRun.size >= 2 || (pathPts.size == 1 && currentRun.size == 1)) {
+                survivingRuns.add(currentRun)
+            }
+        }
+
+        if (!strokeHit) {
+            result.add(stroke)
+        } else {
+            anyChanged = true
+            survivingRuns.forEach { run ->
+                result.add(
+                    InkStroke(
+                        id = UUID.randomUUID().toString(),
+                        tool = splitTool,
+                        color = stroke.color,
+                        baseWidth = stroke.baseWidth,
+                        points = run,
+                        offsetX = 0f,
+                        offsetY = 0f
+                    )
+                )
+            }
+        }
+    }
+    return if (anyChanged) result else strokes
 }
 
 private fun DrawScope.drawPageTemplate(template: PageTemplate, width: Float, height: Float) {

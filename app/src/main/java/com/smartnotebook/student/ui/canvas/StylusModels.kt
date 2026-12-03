@@ -15,6 +15,12 @@ enum class PenTool {
     SELECT        // تحديد وتحريك العناصر
 }
 
+// وضع الممحاة: مسح جزئي للجزء الملامس فقط أو مسح الخط بالكامل
+enum class EraserMode {
+    PARTIAL,
+    WHOLE
+}
+
 // أنماط الصفحات الـ 7 المطلوبة
 enum class PageTemplate(val titleAr: String, val titleEn: String) {
     RULED("مسطر", "Ruled"),

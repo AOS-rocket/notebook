@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.PushPin
@@ -65,6 +66,8 @@ import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -106,6 +109,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -126,6 +130,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTube
 import com.smartnotebook.student.R
 import com.smartnotebook.student.data.local.entity.VideoType
 import com.smartnotebook.student.data.repository.NotebookRepository
+import com.smartnotebook.student.ui.canvas.EraserMode
 import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.NotebookPalette
 import com.smartnotebook.student.ui.canvas.PAPER_LEFT
@@ -166,7 +171,9 @@ fun SubjectScreen(
 
     var currentPageIdx by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf(PenTool.PEN) }
+    var eraserMode by remember { mutableStateOf(EraserMode.PARTIAL) }
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
+    var colorSelectTick by remember { mutableIntStateOf(0) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize.coerceIn(2f, 20f)) }
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
@@ -722,7 +729,7 @@ fun SubjectScreen(
 
                     HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
 
-                    // السطر 3: الألوان الـ 16 + السُمك (بنفس تصميم شريط المحاكي)
+                    // السطر 3: الألوان الـ 16 + السُمك + خيار وضع الممحاة (جزئي / كامل)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -746,12 +753,59 @@ fun SubjectScreen(
                                             Modifier.border(1.dp, Color(0x22000000), CircleShape)
                                         }
                                     )
-                                    .clickable { activeColor = hex }
+                                    .clickable {
+                                        activeColor = hex
+                                        colorSelectTick++
+                                    }
                             )
                         }
 
-                        Spacer(Modifier.width(12.dp))
-                        Text("السُمك", fontSize = 12.sp, color = Color(0xFF475569))
+                        if (activeTool == PenTool.ERASER && !isTextLayerActive) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                onClick = { eraserMode = EraserMode.PARTIAL },
+                                color = if (eraserMode == EraserMode.PARTIAL) Color(0xFF1D4ED8) else Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (eraserMode == EraserMode.PARTIAL) Color(0xFF1D4ED8) else Color(0xFFCBD5E1),
+                                    RoundedCornerShape(8.dp)
+                                )
+                            ) {
+                                Text(
+                                    "مسح جزئي",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (eraserMode == EraserMode.PARTIAL) Color.White else Color(0xFF334155),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { eraserMode = EraserMode.WHOLE },
+                                color = if (eraserMode == EraserMode.WHOLE) Color(0xFF1D4ED8) else Color.White,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (eraserMode == EraserMode.WHOLE) Color(0xFF1D4ED8) else Color(0xFFCBD5E1),
+                                    RoundedCornerShape(8.dp)
+                                )
+                            ) {
+                                Text(
+                                    "مسح كامل",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (eraserMode == EraserMode.WHOLE) Color.White else Color(0xFF334155),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (activeTool == PenTool.ERASER && !isTextLayerActive) "حجم الممحاة" else "السُمك",
+                            fontSize = 12.sp,
+                            color = Color(0xFF475569)
+                        )
                         Slider(
                             value = strokeWidth,
                             onValueChange = { strokeWidth = it },
@@ -812,6 +866,8 @@ fun SubjectScreen(
                                 stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
                                 isTextLayerActive = isTextLayerActive,
                                 isPageLocked = isPageLocked,
+                                eraserMode = eraserMode,
+                                colorSelectTick = colorSelectTick,
                                 showZoomControls = false,
                                 zoomScale = zoomScale,
                                 onZoomScaleChange = { zoomScale = it },
@@ -825,7 +881,7 @@ fun SubjectScreen(
                     }
                 }
 
-                // نافذة الفيديو العائمة (عند القفل تلتصق بالورقة وتتحجم بالتساوي عبر graphicsLayer حتى لا تغطي الأزرار الفيديو عند التصغير)
+                // نافذة الفيديو النظيفة بدون إطار أو شريط علوي مزعج + شريط تحكم خارجي عائم فقط عند فك القفل
                 if (showFloatingVideo) {
                     val displayVideoX = if (isVideoLocked) {
                         (lockedVideoPaperX + PAPER_LEFT) * zoomScale + pagePanOffset.x
@@ -834,12 +890,13 @@ fun SubjectScreen(
                         (lockedVideoPaperY + PAPER_TOP) * zoomScale + pagePanOffset.y
                     } else videoY
                     val baseVideoW = if (isVideoLocked) {
-                        with(density) { lockedVideoPaperW.toDp() }.coerceAtLeast(180.dp)
+                        with(density) { lockedVideoPaperW.toDp() }.coerceAtLeast(24.dp)
                     } else videoW.dp
                     val baseVideoH = if (isVideoLocked) {
-                        with(density) { lockedVideoPaperH.toDp() }.coerceAtLeast(130.dp)
+                        with(density) { lockedVideoPaperH.toDp() }.coerceAtLeast(18.dp)
                     } else videoH.dp
-                    val iconBtnSize = 26.dp
+                    val visualVideoWpx = if (isVideoLocked) lockedVideoPaperW * zoomScale else with(density) { videoW.dp.toPx() }
+                    val visualVideoHpx = if (isVideoLocked) lockedVideoPaperH * zoomScale else with(density) { videoH.dp.toPx() }
 
                     Box(
                         modifier = Modifier
@@ -854,210 +911,215 @@ fun SubjectScreen(
                                 } else Modifier
                             )
                             .size(baseVideoW, baseVideoH)
-                            .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black)
                             .then(
-                                if (isVideoLocked) {
-                                    Modifier.border(1.5.dp, Color(0xFFFBBF24), RoundedCornerShape(12.dp))
+                                if (!isVideoLocked) {
+                                    Modifier.border(1.dp, Color(0xFF0284C7))
                                 } else Modifier
                             )
                     ) {
+                        if (activeVideo != null) {
+                            if (activeVideo.type == VideoType.YOUTUBE) {
+                                val ytId = NotebookRepository.extractYouTubeId(activeVideo.url)
+                                AndroidView(
+                                    factory = { ctx ->
+                                        YouTubePlayerView(ctx).apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                            lifecycleOwner.lifecycle.addObserver(this)
+                                            addYouTubePlayerListener(object : AbstractYouTubePlayerListener() {
+                                                override fun onReady(youTubePlayer: YouTubePlayer) {
+                                                    youTubePlayer.cueVideo(ytId, activeVideo.lastPosition / 1000f)
+                                                }
+                                            })
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                val exo = remember(activeVideo.uri) {
+                                    ExoPlayer.Builder(context).build().apply {
+                                        setMediaItem(MediaItem.fromUri(Uri.parse(activeVideo.uri)))
+                                        seekTo(activeVideo.lastPosition)
+                                        prepare()
+                                    }
+                                }
+                                DisposableEffect(exo) {
+                                    onDispose { exo.release() }
+                                }
+                                AndroidView(
+                                    factory = { ctx ->
+                                        (LayoutInflater.from(ctx).inflate(
+                                            R.layout.texture_player_view,
+                                            null,
+                                            false
+                                        ) as PlayerView).apply {
+                                            player = exo
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { showAddYouTubeDialog = true },
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                Text("+ أضف فيديو", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    // أزرار التحكم الخارجية (خارج حدود الفيديو تماماً حتى لا تغطي الفيديو أو تصنع إطاراً)
+                    val toggleVideoLock = {
+                        val z = currentZoomState.coerceAtLeast(0.1f)
+                        val pan = currentPanState
+                        if (!isVideoLocked) {
+                            val wPx = with(density) { videoW.dp.toPx() }
+                            val hPx = with(density) { videoH.dp.toPx() }
+                            lockedVideoPaperX = (videoX - pan.x) / z - PAPER_LEFT
+                            lockedVideoPaperY = (videoY - pan.y) / z - PAPER_TOP
+                            lockedVideoPaperW = wPx / z
+                            lockedVideoPaperH = hPx / z
+                            isVideoLocked = true
+                        } else {
+                            val nextW = with(density) { (lockedVideoPaperW * z).toDp().value }.coerceIn(110f, 880f)
+                            val nextH = with(density) { (lockedVideoPaperH * z).toDp().value }.coerceIn(80f, 640f)
+                            val wPx = with(density) { nextW.dp.toPx() }
+                            val hPx = with(density) { nextH.dp.toPx() }
+                            val sw = currentStageSize.width.toFloat()
+                            val sh = currentStageSize.height.toFloat()
+                            val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
+                            val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
+                            videoW = nextW
+                            videoH = nextH
+                            videoX = ((lockedVideoPaperX + PAPER_LEFT) * z + pan.x).coerceIn(0f, maxX)
+                            videoY = ((lockedVideoPaperY + PAPER_TOP) * z + pan.y).coerceIn(0f, maxY)
+                            isVideoLocked = false
+                        }
+                    }
+
+                    val barGapPx = with(density) { 32.dp.toPx() }
+                    val controlBarY = if (displayVideoY >= barGapPx) displayVideoY - barGapPx else displayVideoY + visualVideoHpx + 4f
+
+                    if (isVideoLocked) {
+                        Box(
+                            modifier = Modifier
+                                .absoluteOffset { IntOffset(displayVideoX.roundToInt(), controlBarY.roundToInt()) }
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x990F172A))
+                                .clickable { toggleVideoLock() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = "فك تثبيت الفيديو",
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    } else {
                         CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
-                            Column(Modifier.fillMaxSize()) {
+                            Surface(
+                                color = Color(0xEB0F172A),
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.absoluteOffset {
+                                    IntOffset(displayVideoX.roundToInt(), controlBarY.roundToInt())
+                                }
+                            ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Color(0xDD0F172A))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .pointerInput(isVideoLocked) {
-                                                if (!isVideoLocked) {
-                                                    detectDragGestures { change, dragAmount ->
-                                                        change.consume()
-                                                        val wPx = with(density) { videoW.dp.toPx() }
-                                                        val hPx = with(density) { videoH.dp.toPx() }
-                                                        val sw = currentStageSize.width.toFloat()
-                                                        val sh = currentStageSize.height.toFloat()
-                                                        val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
-                                                        val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
-                                                        videoX = (videoX + dragAmount.x).coerceIn(0f, maxX)
-                                                        videoY = (videoY + dragAmount.y).coerceIn(0f, maxY)
-                                                    }
-                                                }
+                                        modifier = Modifier.pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val wPx = with(density) { videoW.dp.toPx() }
+                                                val hPx = with(density) { videoH.dp.toPx() }
+                                                val sw = currentStageSize.width.toFloat()
+                                                val sh = currentStageSize.height.toFloat()
+                                                val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
+                                                val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
+                                                videoX = (videoX + dragAmount.x).coerceIn(0f, maxX)
+                                                videoY = (videoY + dragAmount.y).coerceIn(0f, maxY)
                                             }
+                                        }
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.DragIndicator,
+                                            Icons.Default.DragIndicator,
                                             contentDescription = "تحريك",
-                                            tint = if (isVideoLocked) Color(0xFFFBBF24) else Color.White,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = Color(0xFF93C5FD),
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Text(
-                                            text = activeVideo?.title ?: "فيديو المحاضرة",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
-                                        )
+                                        Text("تحريك", color = Color.White, fontSize = 10.sp)
                                     }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    TextButton(
+                                        onClick = { showAddYouTubeDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        modifier = Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 24.dp)
                                     ) {
-                                        TextButton(
-                                            onClick = { showAddYouTubeDialog = true },
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                            modifier = Modifier.defaultMinSize(minWidth = 24.dp, minHeight = iconBtnSize)
-                                        ) {
-                                            Text("+", color = Color.White, fontSize = 13.sp)
-                                        }
-                                        if (activeVideo != null) {
-                                            IconButton(
-                                                onClick = { onOpenVideo(activeVideo.id) },
-                                                modifier = Modifier.size(iconBtnSize)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.OpenInFull,
-                                                    contentDescription = "ملء الشاشة",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                        }
+                                        Text("+", color = Color.White, fontSize = 13.sp)
+                                    }
+                                    if (activeVideo != null) {
                                         IconButton(
-                                            onClick = {
-                                                val z = currentZoomState.coerceAtLeast(0.1f)
-                                                val pan = currentPanState
-                                                if (!isVideoLocked) {
-                                                    val wPx = with(density) { videoW.dp.toPx() }
-                                                    val hPx = with(density) { videoH.dp.toPx() }
-                                                    lockedVideoPaperX = (videoX - pan.x) / z - PAPER_LEFT
-                                                    lockedVideoPaperY = (videoY - pan.y) / z - PAPER_TOP
-                                                    lockedVideoPaperW = wPx / z
-                                                    lockedVideoPaperH = hPx / z
-                                                    isVideoLocked = true
-                                                } else {
-                                                    val nextW = with(density) { (lockedVideoPaperW * z).toDp().value }.coerceIn(220f, 880f)
-                                                    val nextH = with(density) { (lockedVideoPaperH * z).toDp().value }.coerceIn(150f, 640f)
-                                                    val wPx = with(density) { nextW.dp.toPx() }
-                                                    val hPx = with(density) { nextH.dp.toPx() }
-                                                    val sw = currentStageSize.width.toFloat()
-                                                    val sh = currentStageSize.height.toFloat()
-                                                    val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
-                                                    val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
-                                                    videoW = nextW
-                                                    videoH = nextH
-                                                    videoX = ((lockedVideoPaperX + PAPER_LEFT) * z + pan.x).coerceIn(0f, maxX)
-                                                    videoY = ((lockedVideoPaperY + PAPER_TOP) * z + pan.y).coerceIn(0f, maxY)
-                                                    isVideoLocked = false
-                                                }
-                                            },
-                                            modifier = Modifier.size(iconBtnSize)
+                                            onClick = { onOpenVideo(activeVideo.id) },
+                                            modifier = Modifier.size(24.dp)
                                         ) {
-                                            Icon(
-                                                if (isVideoLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                contentDescription = "تثبيت على الورقة",
-                                                tint = if (isVideoLocked) Color(0xFFFBBF24) else Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { showFloatingVideo = false },
-                                            modifier = Modifier.size(iconBtnSize)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.VisibilityOff,
-                                                contentDescription = "إخفاء",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Icon(Icons.Default.OpenInFull, contentDescription = "ملء الشاشة", tint = Color.White, modifier = Modifier.size(14.dp))
                                         }
                                     }
-                                }
-
-                                Box(Modifier.weight(1f).fillMaxWidth()) {
-                                    if (activeVideo != null) {
-                                        if (activeVideo.type == VideoType.YOUTUBE) {
-                                            val ytId = NotebookRepository.extractYouTubeId(activeVideo.url)
-                                            AndroidView(
-                                                factory = { ctx ->
-                                                    YouTubePlayerView(ctx).apply {
-                                                        layoutParams = ViewGroup.LayoutParams(
-                                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                                            ViewGroup.LayoutParams.MATCH_PARENT
-                                                        )
-                                                        lifecycleOwner.lifecycle.addObserver(this)
-                                                        addYouTubePlayerListener(object : AbstractYouTubePlayerListener() {
-                                                            override fun onReady(youTubePlayer: YouTubePlayer) {
-                                                                youTubePlayer.cueVideo(ytId, activeVideo.lastPosition / 1000f)
-                                                            }
-                                                        })
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            val exo = remember(activeVideo.uri) {
-                                                ExoPlayer.Builder(context).build().apply {
-                                                    setMediaItem(MediaItem.fromUri(Uri.parse(activeVideo.uri)))
-                                                    seekTo(activeVideo.lastPosition)
-                                                    prepare()
-                                                }
-                                            }
-                                            DisposableEffect(exo) {
-                                                onDispose { exo.release() }
-                                            }
-                                            AndroidView(
-                                                factory = { ctx ->
-                                                    (LayoutInflater.from(ctx).inflate(
-                                                        R.layout.texture_player_view,
-                                                        null,
-                                                        false
-                                                    ) as PlayerView).apply {
-                                                        player = exo
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                    } else {
-                                        TextButton(
-                                            onClick = { showAddYouTubeDialog = true },
-                                            modifier = Modifier.align(Alignment.Center)
-                                        ) {
-                                            Text("+ أضف فيديو يوتيوب أو من الجهاز", color = Color.White)
-                                        }
+                                    IconButton(
+                                        onClick = toggleVideoLock,
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.LockOpen, contentDescription = "تثبيت", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { showFloatingVideo = false },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.VisibilityOff, contentDescription = "إخفاء", tint = Color.White, modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
                         }
 
-                        if (!isVideoLocked) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(26.dp)
-                                    .background(Color(0xBB0F172A), RoundedCornerShape(topStart = 8.dp))
-                                    .pointerInput(Unit) {
-                                        detectDragGestures { change, drag ->
-                                            change.consume()
-                                            videoW = (videoW + drag.x / density.density).coerceIn(220f, 880f)
-                                            videoH = (videoH + drag.y / density.density).coerceIn(150f, 620f)
-                                        }
+                        // مقبض تغيير الحجم الدائري على الزاوية السفلية مثل الصور
+                        val handleOffsetPx = with(density) { 12.dp.toPx() }
+                        Box(
+                            modifier = Modifier
+                                .absoluteOffset {
+                                    IntOffset(
+                                        (displayVideoX + visualVideoWpx - handleOffsetPx).roundToInt(),
+                                        (displayVideoY + visualVideoHpx - handleOffsetPx).roundToInt()
+                                    )
+                                }
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0284C7))
+                                .border(1.5.dp, Color.White, CircleShape)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        videoW = (videoW + drag.x / density.density).coerceIn(110f, 880f)
+                                        videoH = (videoH + drag.y / density.density).coerceIn(80f, 620f)
                                     }
-                            )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.OpenWith, contentDescription = "تغيير الحجم", tint = Color.White, modifier = Modifier.size(13.dp))
                         }
                     }
                 }
 
-                // نافذة الـ PDF العائمة بالتمرير المستمر (عند القفل تتحجم بسلاسة عبر graphicsLayer لتبقى الصفحات واضحة حتى مع التصغير)
+                // نافذة الـ PDF النظيفة بدون إطار مزعج وبنفس سلوك الصور عند التثبيت والتكبير
                 if (showFloatingPdf) {
                     val displayPdfX = if (isPdfLocked) {
                         (lockedPdfPaperX + PAPER_LEFT) * zoomScale + pagePanOffset.x
@@ -1066,12 +1128,13 @@ fun SubjectScreen(
                         (lockedPdfPaperY + PAPER_TOP) * zoomScale + pagePanOffset.y
                     } else pdfY
                     val basePdfW = if (isPdfLocked) {
-                        with(density) { lockedPdfPaperW.toDp() }.coerceAtLeast(200.dp)
+                        with(density) { lockedPdfPaperW.toDp() }.coerceAtLeast(24.dp)
                     } else pdfW.dp
                     val basePdfH = if (isPdfLocked) {
-                        with(density) { lockedPdfPaperH.toDp() }.coerceAtLeast(160.dp)
+                        with(density) { lockedPdfPaperH.toDp() }.coerceAtLeast(24.dp)
                     } else pdfH.dp
-                    val iconBtnSize = 26.dp
+                    val visualPdfWpx = if (isPdfLocked) lockedPdfPaperW * zoomScale else with(density) { pdfW.dp.toPx() }
+                    val visualPdfHpx = if (isPdfLocked) lockedPdfPaperH * zoomScale else with(density) { pdfH.dp.toPx() }
 
                     val floatingRendererHolder = remember(activePdf?.uri) {
                         val uriStr = activePdf?.uri ?: return@remember null
@@ -1089,11 +1152,7 @@ fun SubjectScreen(
                         }
                     }
 
-                    Surface(
-                        color = Color.White,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        shape = RoundedCornerShape(12.dp),
+                    Box(
                         modifier = Modifier
                             .absoluteOffset { IntOffset(displayPdfX.roundToInt(), displayPdfY.roundToInt()) }
                             .then(
@@ -1106,197 +1165,194 @@ fun SubjectScreen(
                                 } else Modifier
                             )
                             .size(basePdfW, basePdfH)
-                            .border(
-                                width = if (isPdfLocked) 1.5.dp else 1.dp,
-                                color = if (isPdfLocked) Color(0xFFFBBF24) else Color(0xFFCBD5E1),
-                                shape = RoundedCornerShape(12.dp)
-                            )
+                            .background(Color.White)
+                            .then(
+                                if (!isPdfLocked) {
+                                    Modifier.border(1.dp, Color(0xFF0284C7))
+                                } else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.fillMaxSize()) {
-                            CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
-                                Column(Modifier.fillMaxSize()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(Color(0xFF0F172A))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .pointerInput(isPdfLocked) {
-                                                    if (!isPdfLocked) {
-                                                        detectDragGestures { change, drag ->
-                                                            change.consume()
-                                                            val wPx = with(density) { pdfW.dp.toPx() }
-                                                            val hPx = with(density) { pdfH.dp.toPx() }
-                                                            val sw = currentStageSize.width.toFloat()
-                                                            val sh = currentStageSize.height.toFloat()
-                                                            val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
-                                                            val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
-                                                            pdfX = (pdfX + drag.x).coerceIn(0f, maxX)
-                                                            pdfY = (pdfY + drag.y).coerceIn(0f, maxY)
-                                                        }
-                                                    }
-                                                }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DragIndicator,
-                                                contentDescription = "تحريك",
-                                                tint = if (isPdfLocked) Color(0xFFFBBF24) else Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = activePdf?.name ?: "ملزمة PDF",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 4.dp)
-                                            )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            TextButton(
-                                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                                modifier = Modifier.defaultMinSize(minWidth = 28.dp, minHeight = iconBtnSize)
-                                            ) {
-                                                Text("+PDF", color = Color.White, fontSize = 10.sp)
-                                            }
-                                            if (activePdf != null) {
-                                                IconButton(
-                                                    onClick = { onOpenPdf(activePdf.id) },
-                                                    modifier = Modifier.size(iconBtnSize)
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.OpenInFull,
-                                                        contentDescription = "ملء الشاشة",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
+                        val renderer = floatingRendererHolder?.second
+                        if (activePdf != null && renderer != null && renderer.pageCount > 0) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                items((0 until renderer.pageCount).toList()) { pageIdx ->
+                                    val bmp = remember(floatingRendererHolder, pageIdx) {
+                                        runCatching {
+                                            renderer.openPage(pageIdx).use { p ->
+                                                Bitmap.createBitmap(
+                                                    (p.width * 1.6f).roundToInt().coerceAtLeast(1),
+                                                    (p.height * 1.6f).roundToInt().coerceAtLeast(1),
+                                                    Bitmap.Config.ARGB_8888
+                                                ).also { b ->
+                                                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                                 }
                                             }
-                                            IconButton(
-                                                onClick = {
-                                                    val z = currentZoomState.coerceAtLeast(0.1f)
-                                                    val pan = currentPanState
-                                                    if (!isPdfLocked) {
-                                                        val wPx = with(density) { pdfW.dp.toPx() }
-                                                        val hPx = with(density) { pdfH.dp.toPx() }
-                                                        lockedPdfPaperX = (pdfX - pan.x) / z - PAPER_LEFT
-                                                        lockedPdfPaperY = (pdfY - pan.y) / z - PAPER_TOP
-                                                        lockedPdfPaperW = wPx / z
-                                                        lockedPdfPaperH = hPx / z
-                                                        isPdfLocked = true
-                                                    } else {
-                                                        val nextW = with(density) { (lockedPdfPaperW * z).toDp().value }.coerceIn(240f, 880f)
-                                                        val nextH = with(density) { (lockedPdfPaperH * z).toDp().value }.coerceIn(180f, 640f)
-                                                        val wPx = with(density) { nextW.dp.toPx() }
-                                                        val hPx = with(density) { nextH.dp.toPx() }
-                                                        val sw = currentStageSize.width.toFloat()
-                                                        val sh = currentStageSize.height.toFloat()
-                                                        val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
-                                                        val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
-                                                        pdfW = nextW
-                                                        pdfH = nextH
-                                                        pdfX = ((lockedPdfPaperX + PAPER_LEFT) * z + pan.x).coerceIn(0f, maxX)
-                                                        pdfY = ((lockedPdfPaperY + PAPER_TOP) * z + pan.y).coerceIn(0f, maxY)
-                                                        isPdfLocked = false
-                                                    }
-                                                },
-                                                modifier = Modifier.size(iconBtnSize)
-                                            ) {
-                                                Icon(
-                                                    if (isPdfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                                    contentDescription = "تثبيت على الورقة",
-                                                    tint = if (isPdfLocked) Color(0xFFFBBF24) else Color.White,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { showFloatingPdf = false },
-                                                modifier = Modifier.size(iconBtnSize)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.VisibilityOff,
-                                                    contentDescription = "إخفاء",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
+                                        }.getOrNull()
                                     }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxWidth()
-                                            .background(Color(0xFFE2E8F0)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        val renderer = floatingRendererHolder?.second
-                                        if (activePdf != null && renderer != null && renderer.pageCount > 0) {
-                                            LazyColumn(
-                                                modifier = Modifier.fillMaxSize().padding(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                items((0 until renderer.pageCount).toList()) { pageIdx ->
-                                                    val bmp = remember(floatingRendererHolder, pageIdx) {
-                                                        runCatching {
-                                                            renderer.openPage(pageIdx).use { p ->
-                                                                Bitmap.createBitmap(
-                                                                    (p.width * 1.6f).roundToInt().coerceAtLeast(1),
-                                                                    (p.height * 1.6f).roundToInt().coerceAtLeast(1),
-                                                                    Bitmap.Config.ARGB_8888
-                                                                ).also { b ->
-                                                                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                                                }
-                                                            }
-                                                        }.getOrNull()
-                                                    }
-                                                    bmp?.let {
-                                                        Image(
-                                                            bitmap = it.asImageBitmap(),
-                                                            contentDescription = "صفحة ${pageIdx + 1}",
-                                                            contentScale = ContentScale.FillWidth,
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                                .background(Color.White)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            TextButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }) {
-                                                Text("+ استيراد ملف PDF من الجهاز")
-                                            }
-                                        }
+                                    bmp?.let {
+                                        Image(
+                                            bitmap = it.asImageBitmap(),
+                                            contentDescription = "صفحة ${pageIdx + 1}",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color.White)
+                                        )
                                     }
                                 }
                             }
+                        } else {
+                            TextButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }) {
+                                Text("+ PDF", fontSize = 12.sp)
+                            }
+                        }
+                    }
 
-                            if (!isPdfLocked) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(26.dp)
-                                        .background(Color(0xBB0F172A), RoundedCornerShape(topStart = 8.dp))
-                                        .pointerInput(Unit) {
+                    val togglePdfLock = {
+                        val z = currentZoomState.coerceAtLeast(0.1f)
+                        val pan = currentPanState
+                        if (!isPdfLocked) {
+                            val wPx = with(density) { pdfW.dp.toPx() }
+                            val hPx = with(density) { pdfH.dp.toPx() }
+                            lockedPdfPaperX = (pdfX - pan.x) / z - PAPER_LEFT
+                            lockedPdfPaperY = (pdfY - pan.y) / z - PAPER_TOP
+                            lockedPdfPaperW = wPx / z
+                            lockedPdfPaperH = hPx / z
+                            isPdfLocked = true
+                        } else {
+                            val nextW = with(density) { (lockedPdfPaperW * z).toDp().value }.coerceIn(130f, 880f)
+                            val nextH = with(density) { (lockedPdfPaperH * z).toDp().value }.coerceIn(110f, 640f)
+                            val wPx = with(density) { nextW.dp.toPx() }
+                            val hPx = with(density) { nextH.dp.toPx() }
+                            val sw = currentStageSize.width.toFloat()
+                            val sh = currentStageSize.height.toFloat()
+                            val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
+                            val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
+                            pdfW = nextW
+                            pdfH = nextH
+                            pdfX = ((lockedPdfPaperX + PAPER_LEFT) * z + pan.x).coerceIn(0f, maxX)
+                            pdfY = ((lockedPdfPaperY + PAPER_TOP) * z + pan.y).coerceIn(0f, maxY)
+                            isPdfLocked = false
+                        }
+                    }
+
+                    val barGapPx = with(density) { 32.dp.toPx() }
+                    val controlBarY = if (displayPdfY >= barGapPx) displayPdfY - barGapPx else displayPdfY + visualPdfHpx + 4f
+
+                    if (isPdfLocked) {
+                        Box(
+                            modifier = Modifier
+                                .absoluteOffset { IntOffset(displayPdfX.roundToInt(), controlBarY.roundToInt()) }
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x990F172A))
+                                .clickable { togglePdfLock() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = "فك تثبيت PDF",
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    } else {
+                        CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                            Surface(
+                                color = Color(0xEB0F172A),
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier.absoluteOffset {
+                                    IntOffset(displayPdfX.roundToInt(), controlBarY.roundToInt())
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.pointerInput(Unit) {
                                             detectDragGestures { change, drag ->
                                                 change.consume()
-                                                pdfW = (pdfW + drag.x / density.density).coerceIn(240f, 880f)
-                                                pdfH = (pdfH + drag.y / density.density).coerceIn(180f, 640f)
+                                                val wPx = with(density) { pdfW.dp.toPx() }
+                                                val hPx = with(density) { pdfH.dp.toPx() }
+                                                val sw = currentStageSize.width.toFloat()
+                                                val sh = currentStageSize.height.toFloat()
+                                                val maxX = if (sw > 0f) (sw - wPx).coerceAtLeast(0f) else 2400f
+                                                val maxY = if (sh > 0f) (sh - hPx).coerceAtLeast(0f) else 2400f
+                                                pdfX = (pdfX + drag.x).coerceIn(0f, maxX)
+                                                pdfY = (pdfY + drag.y).coerceIn(0f, maxY)
                                             }
                                         }
-                                )
+                                    ) {
+                                        Icon(
+                                            Icons.Default.DragIndicator,
+                                            contentDescription = "تحريك",
+                                            tint = Color(0xFF93C5FD),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text("تحريك", color = Color.White, fontSize = 10.sp)
+                                    }
+                                    TextButton(
+                                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        modifier = Modifier.defaultMinSize(minWidth = 26.dp, minHeight = 24.dp)
+                                    ) {
+                                        Text("+PDF", color = Color.White, fontSize = 10.sp)
+                                    }
+                                    if (activePdf != null) {
+                                        IconButton(
+                                            onClick = { onOpenPdf(activePdf.id) },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(Icons.Default.OpenInFull, contentDescription = "ملء الشاشة", tint = Color.White, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = togglePdfLock,
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.LockOpen, contentDescription = "تثبيت", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { showFloatingPdf = false },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(Icons.Default.VisibilityOff, contentDescription = "إخفاء", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
                             }
+                        }
+
+                        val handleOffsetPx = with(density) { 12.dp.toPx() }
+                        Box(
+                            modifier = Modifier
+                                .absoluteOffset {
+                                    IntOffset(
+                                        (displayPdfX + visualPdfWpx - handleOffsetPx).roundToInt(),
+                                        (displayPdfY + visualPdfHpx - handleOffsetPx).roundToInt()
+                                    )
+                                }
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0284C7))
+                                .border(1.5.dp, Color.White, CircleShape)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        pdfW = (pdfW + drag.x / density.density).coerceIn(130f, 880f)
+                                        pdfH = (pdfH + drag.y / density.density).coerceIn(110f, 640f)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.OpenWith, contentDescription = "تغيير الحجم", tint = Color.White, modifier = Modifier.size(13.dp))
                         }
                     }
                 }
@@ -1361,11 +1417,17 @@ fun SubjectScreen(
 
     if (showQuickNotesDialog) {
         var newNoteText by remember { mutableStateOf("") }
+        var newTaskText by remember { mutableStateOf("") }
+        val existingTodoNote = quickNotes.firstOrNull { isTodoNoteContent(it.content) }
+        val todoTasks = existingTodoNote?.let { decodeTodoItems(it.content) }.orEmpty()
+        val regularNotes = quickNotes.filterNot { isTodoNoteContent(it.content) }
+
         AlertDialog(
             onDismissRequest = { showQuickNotesDialog = false },
-            title = { Text("الملاحظات السريعة") },
+            title = { Text("الملاحظات السريعة وقائمة المهام") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 1. إضافة ملاحظة سريعة
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1386,11 +1448,122 @@ fun SubjectScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8))
                         ) { Text("حفظ") }
                     }
-                    LazyColumn(
-                        modifier = Modifier.height(220.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    // 2. إضافة مهمة إلى قائمة المهام أسفل إضافة الملاحظة مباشرة
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(quickNotes, key = { it.id }) { note ->
+                        OutlinedTextField(
+                            value = newTaskText,
+                            onValueChange = { newTaskText = it },
+                            placeholder = { Text("أضف مهمة إلى قائمة المهام...") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = newTaskText.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    val updatedTasks = todoTasks + TodoTaskItem(trimmed, done = false)
+                                    val encoded = encodeTodoItems(updatedTasks)
+                                    if (existingTodoNote != null) {
+                                        viewModel.updateQuickNoteContent(existingTodoNote, encoded)
+                                    } else {
+                                        viewModel.addQuickNote(context, encoded, 0xFFEFF6FF, null)
+                                    }
+                                    newTaskText = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488))
+                        ) { Text("+ مهمة") }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.height(250.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (todoTasks.isNotEmpty() && existingTodoNote != null) {
+                            item(key = "todo_section") {
+                                Surface(
+                                    color = Color(0xFFEFF6FF),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(10.dp))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "قائمة المهام (${todoTasks.count { it.done }}/${todoTasks.size})",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF1E3A8A)
+                                            )
+                                            IconButton(
+                                                onClick = { viewModel.deleteQuickNote(existingTodoNote) },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "حذف القائمة", tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                        todoTasks.forEachIndexed { idx, task ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        val toggled = todoTasks.mapIndexed { i, item ->
+                                                            if (i == idx) item.copy(done = !item.done) else item
+                                                        }
+                                                        viewModel.updateQuickNoteContent(existingTodoNote, encodeTodoItems(toggled))
+                                                    }
+                                            ) {
+                                                Checkbox(
+                                                    checked = task.done,
+                                                    onCheckedChange = { checked ->
+                                                        val toggled = todoTasks.mapIndexed { i, item ->
+                                                            if (i == idx) item.copy(done = checked) else item
+                                                        }
+                                                        viewModel.updateQuickNoteContent(existingTodoNote, encodeTodoItems(toggled))
+                                                    },
+                                                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF0D9488)),
+                                                    modifier = Modifier.size(30.dp)
+                                                )
+                                                Text(
+                                                    text = task.text,
+                                                    fontSize = 13.sp,
+                                                    color = if (task.done) Color(0xFF64748B) else Color(0xFF0F172A),
+                                                    textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        val remaining = todoTasks.filterIndexed { i, _ -> i != idx }
+                                                        if (remaining.isEmpty()) {
+                                                            viewModel.deleteQuickNote(existingTodoNote)
+                                                        } else {
+                                                            viewModel.updateQuickNoteContent(existingTodoNote, encodeTodoItems(remaining))
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(24.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = "حذف مهمة", tint = Color(0xFF94A3B8), modifier = Modifier.size(14.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(regularNotes, key = { it.id }) { note ->
                             Surface(
                                 color = Color(note.color),
                                 shape = RoundedCornerShape(10.dp),
@@ -1540,4 +1713,31 @@ private fun savePickedImageToInternalStorage(context: Context, uri: Uri): SavedP
         val displayH = (displayW * h / w.toFloat()).coerceIn(80f, 460f)
         SavedPickedImage(outFile.absolutePath, displayW, displayH)
     }.getOrNull()
+}
+
+private const val TODO_NOTE_PREFIX = "[TODO_LIST]\n"
+
+private data class TodoTaskItem(
+    val text: String,
+    val done: Boolean
+)
+
+private fun isTodoNoteContent(content: String): Boolean = content.startsWith(TODO_NOTE_PREFIX)
+
+private fun decodeTodoItems(content: String): List<TodoTaskItem> {
+    if (!isTodoNoteContent(content)) return emptyList()
+    return content.removePrefix(TODO_NOTE_PREFIX)
+        .lines()
+        .filter { it.isNotBlank() }
+        .mapNotNull { line ->
+            when {
+                line.startsWith("1|") -> TodoTaskItem(line.drop(2), done = true)
+                line.startsWith("0|") -> TodoTaskItem(line.drop(2), done = false)
+                else -> TodoTaskItem(line, done = false)
+            }
+        }
+}
+
+private fun encodeTodoItems(items: List<TodoTaskItem>): String {
+    return TODO_NOTE_PREFIX + items.joinToString("\n") { "${if (it.done) "1" else "0"}|${it.text}" }
 }

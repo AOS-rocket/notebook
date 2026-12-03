@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smartnotebook.student.ui.canvas.EraserMode
 import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.NotebookPalette
 import com.smartnotebook.student.ui.canvas.PageTemplate
@@ -92,6 +93,8 @@ fun NotebookEditorScreen(
     var activeTool by remember { mutableStateOf(PenTool.PEN) }
     var activeColor by remember { mutableLongStateOf(settings.defaultPenColor) }
     var strokeWidth by remember { mutableFloatStateOf(settings.defaultPenSize) }
+    var eraserMode by remember { mutableStateOf(EraserMode.PARTIAL) }
+    var colorSelectTick by remember { mutableIntStateOf(0) }
     var isTextLayerActive by remember { mutableStateOf(false) }
     var isPageLocked by remember { mutableStateOf(false) }
     var showTemplateMenu by remember { mutableStateOf(false) }
@@ -276,8 +279,20 @@ fun NotebookEditorScreen(
                                     .size(if (activeColor == hex) 28.dp else 22.dp)
                                     .clip(CircleShape)
                                     .background(Color(hex))
-                                    .clickable { activeColor = hex }
+                                    .clickable {
+                                        activeColor = hex
+                                        colorSelectTick++
+                                    }
                             )
+                        }
+                        if (activeTool == PenTool.ERASER && !isTextLayerActive) {
+                            Spacer(Modifier.width(8.dp))
+                            ToolChip("مسح جزئي", eraserMode == EraserMode.PARTIAL) {
+                                eraserMode = EraserMode.PARTIAL
+                            }
+                            ToolChip("مسح كامل", eraserMode == EraserMode.WHOLE) {
+                                eraserMode = EraserMode.WHOLE
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Slider(
@@ -313,6 +328,8 @@ fun NotebookEditorScreen(
                         stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
                         isTextLayerActive = isTextLayerActive,
                         isPageLocked = isPageLocked,
+                        eraserMode = eraserMode,
+                        colorSelectTick = colorSelectTick,
                         onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
                         onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) },
                         onImageAnnotationsChanged = { viewModel.updatePageImages(page, it) }

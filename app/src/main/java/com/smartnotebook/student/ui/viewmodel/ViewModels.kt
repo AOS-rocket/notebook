@@ -313,6 +313,10 @@ class SubjectViewModel @Inject constructor(
         viewModelScope.launch { repository.updateQuickNote(note.copy(isPinned = !note.isPinned)) }
     }
 
+    fun updateQuickNoteContent(note: QuickNoteEntity, newContent: String) {
+        viewModelScope.launch { repository.updateQuickNote(note.copy(content = newContent)) }
+    }
+
     fun deleteQuickNote(note: QuickNoteEntity) {
         viewModelScope.launch { repository.deleteQuickNote(note) }
     }
