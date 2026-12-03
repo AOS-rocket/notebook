@@ -5,7 +5,9 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -278,9 +281,19 @@ fun PdfViewerScreen(
                     .background(if (isNightMode) Color(0xFF0F172A) else Color(0xFFE2E8F0))
                     .pointerInput(isAnnotationMode) {
                         if (!isAnnotationMode) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 4f)
-                                offset += pan
+                            awaitEachGesture {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (pressed.size >= 2) {
+                                        val zoom = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        scale = (scale * zoom).coerceIn(1f, 4f)
+                                        offset += pan
+                                        pressed.forEach { it.consume() }
+                                    }
+                                }
                             }
                         }
                     }
@@ -335,6 +348,8 @@ fun PdfViewerScreen(
                                     pressureSensitivityEnabled = true,
                                     stylusButtonEraserEnabled = true,
                                     isTextLayerActive = false,
+                                    showZoomControls = false,
+                                    modifier = Modifier.matchParentSize(),
                                     onStrokesChanged = { updatedStrokes ->
                                         val updatedMap = annotationsMap.toMutableMap().apply {
                                             put(pageIdx, updatedStrokes)

@@ -4,8 +4,11 @@ import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -44,25 +52,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// لوحة الرسم المتقدمة الداعمة لقلم Xiaomi Smart Pen مع التكبير/التصغير (Pinch-to-Zoom) وتحريك مربعات النص بثبات
+// لوحة الرسم المتقدمة الداعمة لقلم Xiaomi Smart Pen بسرعة 120Hz مع فصل كامل بين الرسم والتكبير بإصبعين
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StylusDrawingCanvas(
@@ -85,28 +98,86 @@ fun StylusDrawingCanvas(
     onViewportTransformChanged: (Float, Offset) -> Unit = { _, _ -> }
 ) {
     val activePoints = remember { mutableStateListOf<StrokePoint>() }
+    var strokeVersion by remember { mutableIntStateOf(0) }
     var isDrawing by remember { mutableStateOf(false) }
     var effectiveTool by remember(activeTool) { mutableStateOf(activeTool) }
     var selectedStrokeId by remember { mutableStateOf<String?>(null) }
     var selectedTextId by remember { mutableStateOf<String?>(null) }
     var lastDragOffset by remember { mutableStateOf(Offset.Zero) }
-    var isStylusActiveRecently by remember { mutableStateOf(false) }
+    var lastStylusEventTime by remember { mutableLongStateOf(0L) }
 
-    // حالة التكبير والتصغير والتحريك لصفحة الدفتر (تتوقف عند قفل الصفحة)
+    // حالة التكبير والتصغير والتحريك بإصبعين لصفحة الدفتر
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var isMultiTouchGesture by remember { mutableStateOf(false) }
+
+    fun clampPanOffset(rawPan: Offset, scale: Float): Offset {
+        val w = viewportSize.width.toFloat()
+        val h = viewportSize.height.toFloat()
+        if (w <= 0f || h <= 0f) return rawPan
+        val minX = (w - w * scale).coerceAtMost(0f) - w * 0.25f
+        val maxX = w * 0.25f
+        val minY = (h - h * scale).coerceAtMost(0f) - h * 0.25f
+        val maxY = h * 0.25f
+        return Offset(
+            x = rawPan.x.coerceIn(minX, maxX),
+            y = rawPan.y.coerceIn(minY, maxY)
+        )
+    }
+
+    val isOverlayMode = backgroundColor == 0x00000000L
+    val deskBackground = if (isOverlayMode) Color.Transparent else Color(0xFFE2E8F0)
+    val sheetShape = RoundedCornerShape(if (isOverlayMode) 0.dp else 10.dp)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(backgroundColor))
+            .background(deskBackground)
+            .clipToBounds()
+            .onSizeChanged { viewportSize = it }
             .pointerInput(isPageLocked) {
                 if (!isPageLocked) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        if (zoom != 1f || pan != Offset.Zero) {
-                            zoomScale = (zoomScale * zoom).coerceIn(0.6f, 3.5f)
-                            panOffset += pan
-                            onViewportTransformChanged(zoomScale, panOffset)
+                    awaitEachGesture {
+                        var twoFingersUsed = false
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) {
+                                isMultiTouchGesture = false
+                                break
+                            }
+
+                            // التحريك والتنقل داخل الورقة المكبرة + التكبير/التصغير بإصبعين فقط
+                            if (pressed.size >= 2) {
+                                twoFingersUsed = true
+                                isMultiTouchGesture = true
+                                activePoints.clear()
+                                isDrawing = false
+                                strokeVersion++
+
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+
+                                val prevScale = zoomScale
+                                val newScale = (prevScale * zoom).coerceIn(0.6f, 3.5f)
+                                val scaleChange = newScale / prevScale
+
+                                val nextPan = if (centroid != Offset.Unspecified) {
+                                    (panOffset - centroid) * scaleChange + centroid + pan
+                                } else {
+                                    panOffset + pan
+                                }
+
+                                zoomScale = newScale
+                                panOffset = clampPanOffset(nextPan, newScale)
+                                onViewportTransformChanged(zoomScale, panOffset)
+                                pressed.forEach { it.consume() }
+                            } else if (twoFingersUsed) {
+                                // منع ترك نقطة حبر عند رفع أحد الإصبعين قبل الآخر
+                                pressed.forEach { it.consume() }
+                            }
                         }
                     }
                 }
@@ -116,29 +187,52 @@ fun StylusDrawingCanvas(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
+                    transformOrigin = TransformOrigin(0f, 0f),
                     scaleX = zoomScale,
                     scaleY = zoomScale,
                     translationX = panOffset.x,
                     translationY = panOffset.y
                 )
+                .padding(if (isOverlayMode) 0.dp else 14.dp)
+                .then(
+                    if (isOverlayMode) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .shadow(elevation = 8.dp, shape = sheetShape)
+                            .clip(sheetShape)
+                            .border(1.dp, Color(0xFFCBD5E1), sheetShape)
+                            .background(Color(backgroundColor))
+                    }
+                )
         ) {
-            // 1. طبقة قالب الورق + طبقة الحبر (Ink Layer) بسرعة 120Hz
+            // 1. طبقة قالب الورق + طبقة الحبر (Ink Layer)
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInteropFilter { event ->
+                        val pointerCount = event.pointerCount
+                        if (isMultiTouchGesture || pointerCount > 1) {
+                            activePoints.clear()
+                            isDrawing = false
+                            strokeVersion++
+                            return@pointerInteropFilter false
+                        }
+
                         val toolType = event.getToolType(0)
                         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
                             toolType == MotionEvent.TOOL_TYPE_ERASER
+                        val nowMs = System.currentTimeMillis()
 
                         if (isStylus) {
-                            isStylusActiveRecently = true
+                            lastStylusEventTime = nowMs
                         }
 
-                        // تجاهل لمس راحة اليد (Palm Rejection)
+                        // تجاهل راحة اليد بذكاء (لمسة عريضة أو أثناء استخدام القلم خلال آخر 900ms)
                         if (palmRejectionEnabled && !isStylus) {
                             val touchMajor = event.touchMajor
-                            if (isStylusActiveRecently || touchMajor > 45f || event.pointerCount > 1) {
+                            val stylusCooldownActive = (nowMs - lastStylusEventTime) < 900L
+                            if (stylusCooldownActive || touchMajor > 65f) {
                                 return@pointerInteropFilter false
                             }
                         }
@@ -162,7 +256,7 @@ fun StylusDrawingCanvas(
                                             hypot(
                                                 it.x + stroke.offsetX - event.x,
                                                 it.y + stroke.offsetY - event.y
-                                            ) < 36f
+                                            ) < 40f
                                         }
                                     }
                                     selectedStrokeId = hit?.id
@@ -174,10 +268,11 @@ fun StylusDrawingCanvas(
                                 } else {
                                     activePoints.clear()
                                     val p = if (pressureSensitivityEnabled && isStylus) {
-                                        event.pressure.coerceIn(0.15f, 1.5f)
+                                        event.pressure.coerceIn(0.2f, 1.5f)
                                     } else 0.7f
                                     activePoints.add(StrokePoint(event.x, event.y, p))
                                     isDrawing = true
+                                    strokeVersion++
                                 }
                                 true
                             }
@@ -202,19 +297,20 @@ fun StylusDrawingCanvas(
                                         val hx = event.getHistoricalX(0, h)
                                         val hy = event.getHistoricalY(0, h)
                                         val hp = if (pressureSensitivityEnabled && isStylus) {
-                                            event.getHistoricalPressure(0, h).coerceIn(0.15f, 1.5f)
+                                            event.getHistoricalPressure(0, h).coerceIn(0.2f, 1.5f)
                                         } else 0.7f
                                         activePoints.add(StrokePoint(hx, hy, hp))
                                     }
                                     val p = if (pressureSensitivityEnabled && isStylus) {
-                                        event.pressure.coerceIn(0.15f, 1.5f)
+                                        event.pressure.coerceIn(0.2f, 1.5f)
                                     } else 0.7f
                                     activePoints.add(StrokePoint(event.x, event.y, p))
+                                    strokeVersion++
                                 }
                                 true
                             }
 
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            MotionEvent.ACTION_UP -> {
                                 if (isDrawing && effectiveTool != PenTool.ERASER && effectiveTool != PenTool.SELECT) {
                                     if (activePoints.isNotEmpty()) {
                                         val newStroke = InkStroke(
@@ -229,13 +325,24 @@ fun StylusDrawingCanvas(
                                 }
                                 activePoints.clear()
                                 isDrawing = false
+                                strokeVersion++
                                 true
+                            }
+
+                            MotionEvent.ACTION_CANCEL -> {
+                                activePoints.clear()
+                                isDrawing = false
+                                strokeVersion++
+                                false
                             }
 
                             else -> false
                         }
                     }
             ) {
+                @Suppress("UNUSED_VARIABLE")
+                val renderTick = strokeVersion
+
                 drawPageTemplate(template)
                 strokes.forEach { stroke ->
                     drawInkStroke(stroke, isSelected = stroke.id == selectedStrokeId)
@@ -254,7 +361,7 @@ fun StylusDrawingCanvas(
                 }
             }
 
-            // 2. طبقة النصوص المنسقة مع مقبض تحريك مخصص يمنع اختفاء المربع
+            // 2. طبقة النصوص المنسقة مع مقبض تحريك مخصص
             textAnnotations.forEach { item ->
                 val isSelected = isTextLayerActive && selectedTextId == item.id
                 Column(
@@ -278,7 +385,6 @@ fun StylusDrawingCanvas(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            // مقبض السحب المخصص لتحريك مربع النص بأمان
                             Icon(
                                 imageVector = Icons.Default.DragIndicator,
                                 contentDescription = "تحريك",
@@ -347,23 +453,31 @@ fun StylusDrawingCanvas(
         // شريط التكبير والتصغير العائم لصفحات الدفتر
         if (showZoomControls) {
             Surface(
-                tonalElevation = 3.dp,
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(12.dp)
+                    .padding(18.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { zoomScale = (zoomScale - 0.2f).coerceAtLeast(0.6f) }) {
+                    IconButton(onClick = {
+                        zoomScale = (zoomScale - 0.2f).coerceAtLeast(0.6f)
+                        onViewportTransformChanged(zoomScale, panOffset)
+                    }) {
                         Icon(Icons.Default.ZoomOut, contentDescription = "تصغير")
                     }
                     TextButton(onClick = {
                         zoomScale = 1f
                         panOffset = Offset.Zero
+                        onViewportTransformChanged(zoomScale, panOffset)
                     }) {
                         Text("${(zoomScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                     }
-                    IconButton(onClick = { zoomScale = (zoomScale + 0.2f).coerceAtMost(3.5f) }) {
+                    IconButton(onClick = {
+                        zoomScale = (zoomScale + 0.2f).coerceAtMost(3.0f)
+                        onViewportTransformChanged(zoomScale, panOffset)
+                    }) {
                         Icon(Icons.Default.ZoomIn, contentDescription = "تكبير")
                     }
                 }
@@ -380,7 +494,7 @@ private fun eraseNearPoint(
 ) {
     val filtered = strokes.filterNot { stroke ->
         stroke.points.any { pt ->
-            hypot(pt.x + stroke.offsetX - x, pt.y + stroke.offsetY - y) < 28f
+            hypot(pt.x + stroke.offsetX - x, pt.y + stroke.offsetY - y) < 30f
         }
     }
     if (filtered.size != strokes.size) {
@@ -487,7 +601,7 @@ private fun DrawScope.drawPageTemplate(template: PageTemplate) {
 
 private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
     if (stroke.points.isEmpty()) return
-    val baseColor = Color(stroke.color)
+    val baseColor = if (isSelected) Color(0xFF0284C7) else Color(stroke.color)
     val dx = stroke.offsetX
     val dy = stroke.offsetY
 
@@ -509,8 +623,8 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
             val end = stroke.points.last()
             val left = minOf(start.x, end.x) + dx
             val top = minOf(start.y, end.y) + dy
-            val w = kotlin.math.abs(end.x - start.x)
-            val h = kotlin.math.abs(end.y - start.y)
+            val w = abs(end.x - start.x)
+            val h = abs(end.y - start.y)
             drawRect(
                 color = baseColor,
                 topLeft = Offset(left, top),
@@ -524,8 +638,8 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
             val end = stroke.points.last()
             val left = minOf(start.x, end.x) + dx
             val top = minOf(start.y, end.y) + dy
-            val w = kotlin.math.abs(end.x - start.x)
-            val h = kotlin.math.abs(end.y - start.y)
+            val w = abs(end.x - start.x)
+            val h = abs(end.y - start.y)
             drawOval(
                 color = baseColor,
                 topLeft = Offset(left, top),
@@ -569,7 +683,7 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
                 color = baseColor.copy(alpha = 0.32f),
                 style = Stroke(
                     width = stroke.baseWidth * 3.6f,
-                    cap = StrokeCap.Butt,
+                    cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 ),
                 blendMode = BlendMode.Multiply
@@ -582,7 +696,7 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
                 path = path,
                 color = baseColor.copy(alpha = 0.78f),
                 style = Stroke(
-                    width = stroke.baseWidth * 0.85f,
+                    width = stroke.baseWidth * 0.9f,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
@@ -594,7 +708,7 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
                 val p = stroke.points.first()
                 drawCircle(
                     color = baseColor,
-                    radius = (stroke.baseWidth * p.pressure).coerceAtLeast(1.5f),
+                    radius = (stroke.baseWidth * p.pressure).coerceAtLeast(1.8f),
                     center = Offset(p.x + dx, p.y + dy)
                 )
             } else {
@@ -603,10 +717,10 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
                     val p1 = stroke.points[i + 1]
                     val avgPressure = (p0.pressure + p1.pressure) * 0.5f
                     drawLine(
-                        color = if (isSelected) Color(0xFF0284C7) else baseColor,
+                        color = baseColor,
                         start = Offset(p0.x + dx, p0.y + dy),
                         end = Offset(p1.x + dx, p1.y + dy),
-                        strokeWidth = (stroke.baseWidth * avgPressure * 1.4f).coerceIn(1.5f, 42f),
+                        strokeWidth = (stroke.baseWidth * avgPressure * 1.35f).coerceIn(1.8f, 42f),
                         cap = StrokeCap.Round
                     )
                 }
@@ -618,7 +732,12 @@ private fun DrawScope.drawInkStroke(stroke: InkStroke, isSelected: Boolean) {
 private fun buildSmoothPath(points: List<StrokePoint>, dx: Float, dy: Float): Path {
     val path = Path()
     if (points.isEmpty()) return path
-    path.moveTo(points.first().x + dx, points.first().y + dy)
+    val first = points.first()
+    path.moveTo(first.x + dx, first.y + dy)
+    if (points.size == 1) {
+        path.lineTo(first.x + dx + 0.5f, first.y + dy + 0.5f)
+        return path
+    }
     for (i in 1 until points.size) {
         val prev = points[i - 1]
         val curr = points[i]
@@ -626,5 +745,7 @@ private fun buildSmoothPath(points: List<StrokePoint>, dx: Float, dy: Float): Pa
         val midY = (prev.y + curr.y) / 2f + dy
         path.quadraticTo(prev.x + dx, prev.y + dy, midX, midY)
     }
+    val last = points.last()
+    path.lineTo(last.x + dx, last.y + dy)
     return path
 }

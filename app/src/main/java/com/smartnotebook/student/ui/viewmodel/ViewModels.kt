@@ -24,10 +24,15 @@ import com.smartnotebook.student.ui.canvas.TextAnnotation
 import com.smartnotebook.student.util.NoteReminderWorker
 import com.smartnotebook.student.util.PdfAndBackupExporter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -81,17 +86,24 @@ class HomeViewModel @Inject constructor(
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SubjectViewModel @Inject constructor(
     private val repository: NotebookRepository,
+    private val settingsDataStore: SettingsDataStore,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    private val json = Json { ignoreUnknownKeys = true }
     val subjectId: Long = savedStateHandle.get<Long>("subjectId") ?: 1L
 
     val subject: StateFlow<SubjectEntity?> =
         repository.observeSubject(subjectId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val settings: StateFlow<UserSettings> =
+        settingsDataStore.settingsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
     val pdfs: StateFlow<List<PdfFileEntity>> =
         repository.observePdfs(subjectId)
@@ -105,9 +117,99 @@ class SubjectViewModel @Inject constructor(
         repository.observeNotebooks(subjectId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _selectedNotebookId = MutableStateFlow<Long?>(null)
+
+    val activeNotebook: StateFlow<NotebookEntity?> =
+        combine(notebooks, _selectedNotebookId) { list, selectedId ->
+            list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val pages: StateFlow<List<PageEntity>> =
+        activeNotebook
+            .flatMapLatest { nb ->
+                if (nb == null) flowOf(emptyList()) else repository.observePages(nb.id)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val quickNotes: StateFlow<List<QuickNoteEntity>> =
         repository.observeQuickNotes(subjectId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val undoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+    private val redoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+
+    init {
+        viewModelScope.launch {
+            val firstList = repository.observeNotebooks(subjectId).first()
+            if (firstList.isEmpty()) {
+                val createdId = repository.createNotebook(
+                    subjectId = subjectId,
+                    name = "الدفتر الرئيسي",
+                    coverColor = 0xFF1D4ED8,
+                    initialTemplate = PageTemplate.RULED_MARGIN.name
+                )
+                _selectedNotebookId.value = createdId
+            } else {
+                _selectedNotebookId.value = firstList.first().id
+            }
+        }
+    }
+
+    fun selectNotebook(notebookId: Long) {
+        _selectedNotebookId.value = notebookId
+    }
+
+    fun decodeStrokes(page: PageEntity): List<InkStroke> =
+        runCatching { json.decodeFromString<List<InkStroke>>(page.canvasData) }.getOrDefault(emptyList())
+
+    fun decodeTexts(page: PageEntity): List<TextAnnotation> =
+        runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
+
+    fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
+        val current = decodeStrokes(page)
+        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(current)
+        redoStack[page.id]?.clear()
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(newStrokes)))
+        }
+    }
+
+    fun undo(page: PageEntity) {
+        val stack = undoStack[page.id] ?: return
+        if (stack.isEmpty()) return
+        val prev = stack.removeLast()
+        redoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(prev)))
+        }
+    }
+
+    fun redo(page: PageEntity) {
+        val stack = redoStack[page.id] ?: return
+        if (stack.isEmpty()) return
+        val next = stack.removeLast()
+        undoStack.getOrPut(page.id) { ArrayDeque() }.addLast(decodeStrokes(page))
+        viewModelScope.launch {
+            repository.updatePage(page.copy(canvasData = json.encodeToString(next)))
+        }
+    }
+
+    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        viewModelScope.launch {
+            repository.updatePage(page.copy(textData = json.encodeToString(texts)))
+        }
+    }
+
+    fun changePageTemplate(page: PageEntity, template: PageTemplate) {
+        viewModelScope.launch {
+            repository.updatePage(page.copy(templateType = template.name))
+        }
+    }
+
+    fun addNewPage(template: PageTemplate = PageTemplate.RULED_MARGIN) {
+        val nbId = activeNotebook.value?.id ?: return
+        viewModelScope.launch { repository.addPage(nbId, template.name) }
+    }
 
     fun importPdf(name: String, uri: String) {
         viewModelScope.launch { repository.addPdf(subjectId, name, uri) }
@@ -131,7 +233,8 @@ class SubjectViewModel @Inject constructor(
 
     fun createNotebook(name: String, coverColor: Long, template: PageTemplate) {
         viewModelScope.launch {
-            repository.createNotebook(subjectId, name.ifBlank { "دفتر جديد" }, coverColor, template.name)
+            val id = repository.createNotebook(subjectId, name.ifBlank { "دفتر جديد" }, coverColor, template.name)
+            _selectedNotebookId.value = id
         }
     }
 
