@@ -130,7 +130,7 @@ fun SettingsScreen(
             Text("قلم Xiaomi Smart Pen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             SettingSwitchRow("تجاهل راحة اليد (Palm Rejection)", settings.palmRejectionEnabled, viewModel::setPalmRejection)
             SettingSwitchRow("حساسية ضغط القلم (Pressure)", settings.pressureSensitivityEnabled, viewModel::setPressureSensitivity)
-            SettingSwitchRow("زر القلم الجانبي يعمل كممحاة", settings.stylusButtonEraserEnabled, viewModel::setStylusButtonEraser)
+            SettingSwitchRow("زر القلم الجانبي يعمل كممحاة", settings.stylusSideButtonEraser, viewModel::setStylusButtonEraser)
 
             HorizontalDivider()
             Text("الأمان وقفل التطبيق", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

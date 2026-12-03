@@ -275,7 +275,7 @@ fun NotebookEditorScreen(
                     strokeWidth = strokeWidth,
                     palmRejectionEnabled = settings.palmRejectionEnabled,
                     pressureSensitivityEnabled = settings.pressureSensitivityEnabled,
-                    stylusButtonEraserEnabled = settings.stylusButtonEraserEnabled,
+                    stylusButtonEraserEnabled = settings.stylusSideButtonEraser,
                     isTextLayerActive = isTextLayerActive,
                     isPageLocked = isPageLocked,
                     onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
