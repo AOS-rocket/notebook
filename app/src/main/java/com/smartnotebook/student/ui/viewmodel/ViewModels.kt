@@ -18,6 +18,7 @@ import com.smartnotebook.student.data.local.entity.SubjectEntity
 import com.smartnotebook.student.data.local.entity.VideoItemEntity
 import com.smartnotebook.student.data.repository.GlobalSearchResults
 import com.smartnotebook.student.data.repository.NotebookRepository
+import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.InkStroke
 import com.smartnotebook.student.ui.canvas.PageTemplate
 import com.smartnotebook.student.ui.canvas.TextAnnotation
@@ -135,8 +136,16 @@ class SubjectViewModel @Inject constructor(
         repository.observeQuickNotes(subjectId)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val undoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
-    private val redoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+    private data class PageSnapshot(
+        val canvasData: String,
+        val textData: String,
+        val imageData: String
+    )
+
+    private val undoStack = mutableMapOf<Long, ArrayDeque<PageSnapshot>>()
+    private val redoStack = mutableMapOf<Long, ArrayDeque<PageSnapshot>>()
+    private val _historyTick = MutableStateFlow(0)
+    val historyTick: StateFlow<Int> = _historyTick.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -165,13 +174,47 @@ class SubjectViewModel @Inject constructor(
     fun decodeTexts(page: PageEntity): List<TextAnnotation> =
         runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
 
+    fun decodeImages(page: PageEntity): List<ImageAnnotation> =
+        runCatching { json.decodeFromString<List<ImageAnnotation>>(page.imageData) }.getOrDefault(emptyList())
+
+    fun canUndo(pageId: Long): Boolean = undoStack[pageId]?.isNotEmpty() == true
+    fun canRedo(pageId: Long): Boolean = redoStack[pageId]?.isNotEmpty() == true
+
+    private fun pushSnapshot(latest: PageEntity) {
+        val stack = undoStack.getOrPut(latest.id) { ArrayDeque() }
+        if (stack.size >= 40) stack.removeFirst()
+        stack.addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        redoStack[latest.id]?.clear()
+        _historyTick.value++
+    }
+
     fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
         val latest = pages.value.firstOrNull { it.id == page.id } ?: page
-        val current = decodeStrokes(latest)
-        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(current)
-        redoStack[latest.id]?.clear()
+        val encoded = json.encodeToString(newStrokes)
+        if (encoded == latest.canvasData) return
+        pushSnapshot(latest)
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(newStrokes)))
+            repository.updatePage(latest.copy(canvasData = encoded))
+        }
+    }
+
+    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val encoded = json.encodeToString(texts)
+        if (encoded == latest.textData) return
+        pushSnapshot(latest)
+        viewModelScope.launch {
+            repository.updatePage(latest.copy(textData = encoded))
+        }
+    }
+
+    fun updatePageImages(page: PageEntity, images: List<ImageAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val encoded = json.encodeToString(images)
+        if (encoded == latest.imageData) return
+        pushSnapshot(latest)
+        viewModelScope.launch {
+            repository.updatePage(latest.copy(imageData = encoded))
         }
     }
 
@@ -180,9 +223,17 @@ class SubjectViewModel @Inject constructor(
         val stack = undoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val prev = stack.removeLast()
-        redoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
+        redoStack.getOrPut(latest.id) { ArrayDeque() }
+            .addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        _historyTick.value++
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(prev)))
+            repository.updatePage(
+                latest.copy(
+                    canvasData = prev.canvasData,
+                    textData = prev.textData,
+                    imageData = prev.imageData
+                )
+            )
         }
     }
 
@@ -191,16 +242,17 @@ class SubjectViewModel @Inject constructor(
         val stack = redoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val next = stack.removeLast()
-        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
+        undoStack.getOrPut(latest.id) { ArrayDeque() }
+            .addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        _historyTick.value++
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(next)))
-        }
-    }
-
-    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
-        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
-        viewModelScope.launch {
-            repository.updatePage(latest.copy(textData = json.encodeToString(texts)))
+            repository.updatePage(
+                latest.copy(
+                    canvasData = next.canvasData,
+                    textData = next.textData,
+                    imageData = next.imageData
+                )
+            )
         }
     }
 
@@ -288,8 +340,16 @@ class NotebookEditorViewModel @Inject constructor(
         settingsDataStore.settingsFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
-    private val undoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
-    private val redoStack = mutableMapOf<Long, ArrayDeque<List<InkStroke>>>()
+    private data class PageSnapshot(
+        val canvasData: String,
+        val textData: String,
+        val imageData: String
+    )
+
+    private val undoStack = mutableMapOf<Long, ArrayDeque<PageSnapshot>>()
+    private val redoStack = mutableMapOf<Long, ArrayDeque<PageSnapshot>>()
+    private val _historyTick = MutableStateFlow(0)
+    val historyTick: StateFlow<Int> = _historyTick.asStateFlow()
 
     fun decodeStrokes(page: PageEntity): List<InkStroke> =
         runCatching { json.decodeFromString<List<InkStroke>>(page.canvasData) }.getOrDefault(emptyList())
@@ -297,13 +357,47 @@ class NotebookEditorViewModel @Inject constructor(
     fun decodeTexts(page: PageEntity): List<TextAnnotation> =
         runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
 
+    fun decodeImages(page: PageEntity): List<ImageAnnotation> =
+        runCatching { json.decodeFromString<List<ImageAnnotation>>(page.imageData) }.getOrDefault(emptyList())
+
+    fun canUndo(pageId: Long): Boolean = undoStack[pageId]?.isNotEmpty() == true
+    fun canRedo(pageId: Long): Boolean = redoStack[pageId]?.isNotEmpty() == true
+
+    private fun pushSnapshot(latest: PageEntity) {
+        val stack = undoStack.getOrPut(latest.id) { ArrayDeque() }
+        if (stack.size >= 40) stack.removeFirst()
+        stack.addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        redoStack[latest.id]?.clear()
+        _historyTick.value++
+    }
+
     fun updatePageStrokes(page: PageEntity, newStrokes: List<InkStroke>) {
         val latest = pages.value.firstOrNull { it.id == page.id } ?: page
-        val current = decodeStrokes(latest)
-        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(current)
-        redoStack[latest.id]?.clear()
+        val encoded = json.encodeToString(newStrokes)
+        if (encoded == latest.canvasData) return
+        pushSnapshot(latest)
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(newStrokes)))
+            repository.updatePage(latest.copy(canvasData = encoded))
+        }
+    }
+
+    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val encoded = json.encodeToString(texts)
+        if (encoded == latest.textData) return
+        pushSnapshot(latest)
+        viewModelScope.launch {
+            repository.updatePage(latest.copy(textData = encoded))
+        }
+    }
+
+    fun updatePageImages(page: PageEntity, images: List<ImageAnnotation>) {
+        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
+        val encoded = json.encodeToString(images)
+        if (encoded == latest.imageData) return
+        pushSnapshot(latest)
+        viewModelScope.launch {
+            repository.updatePage(latest.copy(imageData = encoded))
         }
     }
 
@@ -312,9 +406,17 @@ class NotebookEditorViewModel @Inject constructor(
         val stack = undoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val prev = stack.removeLast()
-        redoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
+        redoStack.getOrPut(latest.id) { ArrayDeque() }
+            .addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        _historyTick.value++
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(prev)))
+            repository.updatePage(
+                latest.copy(
+                    canvasData = prev.canvasData,
+                    textData = prev.textData,
+                    imageData = prev.imageData
+                )
+            )
         }
     }
 
@@ -323,16 +425,17 @@ class NotebookEditorViewModel @Inject constructor(
         val stack = redoStack[latest.id] ?: return
         if (stack.isEmpty()) return
         val next = stack.removeLast()
-        undoStack.getOrPut(latest.id) { ArrayDeque() }.addLast(decodeStrokes(latest))
+        undoStack.getOrPut(latest.id) { ArrayDeque() }
+            .addLast(PageSnapshot(latest.canvasData, latest.textData, latest.imageData))
+        _historyTick.value++
         viewModelScope.launch {
-            repository.updatePage(latest.copy(canvasData = json.encodeToString(next)))
-        }
-    }
-
-    fun updatePageTexts(page: PageEntity, texts: List<TextAnnotation>) {
-        val latest = pages.value.firstOrNull { it.id == page.id } ?: page
-        viewModelScope.launch {
-            repository.updatePage(latest.copy(textData = json.encodeToString(texts)))
+            repository.updatePage(
+                latest.copy(
+                    canvasData = next.canvasData,
+                    textData = next.textData,
+                    imageData = next.imageData
+                )
+            )
         }
     }
 

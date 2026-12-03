@@ -1,8 +1,13 @@
 package com.smartnotebook.student.ui.canvas
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
@@ -10,22 +15,23 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,12 +47,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -55,21 +63,28 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -79,7 +94,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -91,7 +109,7 @@ import kotlin.math.sin
 const val PAPER_LEFT = 20f
 const val PAPER_TOP = 18f
 
-// لوحة الرسم الدقيقة 100% بدعم Xiaomi Smart Pen و 120Hz، وتحريك سلس للأشكال والخطوط والنصوص بدون تعليق
+// لوحة الرسم الدقيقة 100% بدعم Xiaomi Smart Pen و 120Hz، وتحريك سلس للأشكال والخطوط والنصوص والصور النظيفة بدون حواف
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StylusDrawingCanvas(
@@ -110,6 +128,8 @@ fun StylusDrawingCanvas(
     onStrokesChanged: (List<InkStroke>) -> Unit,
     onTextAnnotationsChanged: (List<TextAnnotation>) -> Unit,
     modifier: Modifier = Modifier,
+    imageAnnotations: List<ImageAnnotation> = emptyList(),
+    onImageAnnotationsChanged: (List<ImageAnnotation>) -> Unit = {},
     showZoomControls: Boolean = true,
     onViewportTransformChanged: (Float, Offset) -> Unit = { _, _ -> },
     zoomScale: Float? = null,
@@ -124,11 +144,16 @@ fun StylusDrawingCanvas(
     // حالة متفائلة فورية داخل الذاكرة للتحريك والمسح بسرعة 120Hz ثم الحفظ مرة واحدة عند رفع القلم/الإصبع
     var localStrokes by remember { mutableStateOf(strokes) }
     var localTexts by remember { mutableStateOf(textAnnotations) }
+    var localImages by remember { mutableStateOf(imageAnnotations) }
+    var prevImageCount by remember { mutableIntStateOf(imageAnnotations.size) }
+
     var selectedStrokeId by remember { mutableStateOf<String?>(null) }
     var selectedTextId by remember { mutableStateOf<String?>(null) }
+    var selectedImageId by remember { mutableStateOf<String?>(null) }
     var activeSelectionDelta by remember { mutableStateOf(Offset.Zero) }
     var eraserDirty by remember { mutableStateOf(false) }
     var isDraggingTextHandle by remember { mutableStateOf(false) }
+    var isDraggingImageHandle by remember { mutableStateOf(false) }
 
     var lastDragPaperPos by remember { mutableStateOf(Offset.Zero) }
     var lastStylusEventTime by remember { mutableLongStateOf(0L) }
@@ -140,6 +165,17 @@ fun StylusDrawingCanvas(
 
     val activeZoom = zoomScale ?: internalZoom
     val appLayoutDirection = LocalLayoutDirection.current
+    val density = LocalDensity.current
+
+    LaunchedEffect(activeTool, isTextLayerActive) {
+        if (activeTool != PenTool.SELECT) {
+            selectedStrokeId = null
+            selectedImageId = null
+        }
+        if (!isTextLayerActive && activeTool != PenTool.SELECT) {
+            selectedTextId = null
+        }
+    }
 
     LaunchedEffect(strokes, isDrawing) {
         if (!isDrawing) {
@@ -150,6 +186,18 @@ fun StylusDrawingCanvas(
     LaunchedEffect(textAnnotations, isDrawing, isDraggingTextHandle) {
         if (!isDrawing && !isDraggingTextHandle) {
             localTexts = textAnnotations
+        }
+    }
+
+    LaunchedEffect(imageAnnotations, isDrawing, isDraggingImageHandle) {
+        if (!isDrawing && !isDraggingImageHandle) {
+            if (imageAnnotations.size > prevImageCount && imageAnnotations.isNotEmpty()) {
+                selectedImageId = imageAnnotations.last().id
+                selectedStrokeId = null
+                selectedTextId = null
+            }
+            prevImageCount = imageAnnotations.size
+            localImages = imageAnnotations
         }
     }
 
@@ -186,7 +234,7 @@ fun StylusDrawingCanvas(
         )
     }
 
-    // مزامنة الإزاحة مع تغيّر التكبير من الأزرار العلوية لتبقى الملصقات والنصوص ثابتة فوق الورقة
+    // مزامنة الإزاحة مع تغيّر التكبير من الأزرار العلوية لتبقى الملصقات والنصوص والصور ثابتة فوق الورقة
     LaunchedEffect(activeZoom, viewportSize) {
         val clamped = clampPan(panOffset, activeZoom)
         if (clamped != panOffset) {
@@ -197,6 +245,7 @@ fun StylusDrawingCanvas(
 
     val currentLocalStrokes by rememberUpdatedState(localStrokes)
     val currentLocalTexts by rememberUpdatedState(localTexts)
+    val currentLocalImages by rememberUpdatedState(localImages)
     val currentTool by rememberUpdatedState(activeTool)
     val currentColor by rememberUpdatedState(activeColor)
     val currentWidth by rememberUpdatedState(strokeWidth)
@@ -211,8 +260,10 @@ fun StylusDrawingCanvas(
     val currentPaperTop by rememberUpdatedState(paperTop)
     val currentPaperW by rememberUpdatedState(paperW)
     val currentPaperH by rememberUpdatedState(paperH)
+    val currentDensity by rememberUpdatedState(density.density)
     val currentOnStrokesChanged by rememberUpdatedState(onStrokesChanged)
     val currentOnTextAnnotationsChanged by rememberUpdatedState(onTextAnnotationsChanged)
+    val currentOnImageAnnotationsChanged by rememberUpdatedState(onImageAnnotationsChanged)
     val currentOnZoomScaleChange by rememberUpdatedState(onZoomScaleChange)
     val currentOnViewportChanged by rememberUpdatedState(onViewportTransformChanged)
 
@@ -268,6 +319,19 @@ fun StylusDrawingCanvas(
                                                     }
                                                     localTexts = committed
                                                     currentOnTextAnnotationsChanged(committed)
+                                                } else if (selectedImageId != null) {
+                                                    val maxX = (currentPaperW - 40f).coerceAtLeast(0f)
+                                                    val maxY = (currentPaperH - 40f).coerceAtLeast(0f)
+                                                    val committed = currentLocalImages.map { img ->
+                                                        if (img.id == selectedImageId) {
+                                                            img.copy(
+                                                                x = (img.x + activeSelectionDelta.x).coerceIn(0f, maxX),
+                                                                y = (img.y + activeSelectionDelta.y).coerceIn(0f, maxY)
+                                                            )
+                                                        } else img
+                                                    }
+                                                    localImages = committed
+                                                    currentOnImageAnnotationsChanged(committed)
                                                 }
                                             }
                                             activeSelectionDelta = Offset.Zero
@@ -375,23 +439,15 @@ fun StylusDrawingCanvas(
                                     val z = currentZoom.coerceAtLeast(0.45f)
                                     val hitRadius = 38f / z
 
-                                    // 1. فحص الخطوط والأشكال الهندسية أولاً على الحواف/المسارات ثم داخل الشكل، وفحص مربعات النص أيضاً
+                                    // 1. فحص الخطوط والأشكال على الحواف، ثم مربعات النص (بحجم 1.0x)، ثم داخل الأشكال، ثم الصور النظيفة
                                     val edgeStrokeHit = currentLocalStrokes.lastOrNull { stroke ->
                                         isPointNearStroke(stroke, paperPt.x, paperPt.y, hitRadius, allowInsideShape = false)
                                     }
                                     val textHit = if (edgeStrokeHit == null) {
                                         currentLocalTexts.lastOrNull { item ->
                                             val measured = textBoxSizesPx[item.id]
-                                            val boxW = if (measured != null) {
-                                                measured.width / z
-                                            } else {
-                                                (item.text.length.coerceIn(6, 26) * item.fontSize * 0.68f + 32f)
-                                            }
-                                            val boxH = if (measured != null) {
-                                                measured.height / z
-                                            } else {
-                                                (item.fontSize * 2.4f + 28f)
-                                            }
+                                            val boxW = measured?.width?.toFloat() ?: (item.boxWidth * currentDensity)
+                                            val boxH = measured?.height?.toFloat() ?: (item.fontSize * currentDensity * 2.5f)
                                             val pad = 16f / z
                                             paperPt.x in (item.x - pad)..(item.x + boxW + pad) &&
                                                 paperPt.y in (item.y - pad)..(item.y + boxH + pad)
@@ -402,13 +458,23 @@ fun StylusDrawingCanvas(
                                             isPointNearStroke(stroke, paperPt.x, paperPt.y, hitRadius, allowInsideShape = true)
                                         }
                                     } else null
+                                    val imageHit = if (edgeStrokeHit == null && textHit == null && insideShapeHit == null) {
+                                        currentLocalImages.lastOrNull { img ->
+                                            val wPx = img.width * currentDensity
+                                            val hPx = img.height * currentDensity
+                                            val pad = 10f / z
+                                            paperPt.x in (img.x - pad)..(img.x + wPx + pad) &&
+                                                paperPt.y in (img.y - pad)..(img.y + hPx + pad)
+                                        }
+                                    } else null
 
                                     val chosenStroke = edgeStrokeHit ?: insideShapeHit
                                     selectedStrokeId = chosenStroke?.id
                                     selectedTextId = if (chosenStroke == null) textHit?.id else null
+                                    selectedImageId = if (chosenStroke == null && textHit == null) imageHit?.id else null
                                     activeSelectionDelta = Offset.Zero
                                     lastDragPaperPos = paperPt
-                                    isDrawing = chosenStroke != null || textHit != null
+                                    isDrawing = chosenStroke != null || textHit != null || imageHit != null
                                     strokeVersion++
                                 } else if (resolvedTool == PenTool.ERASER) {
                                     val r = 32f / currentZoom.coerceAtLeast(0.5f)
@@ -427,7 +493,7 @@ fun StylusDrawingCanvas(
                                 }
                                 change.consume()
                             } else {
-                                if (effectiveTool == PenTool.SELECT && (selectedStrokeId != null || selectedTextId != null)) {
+                                if (effectiveTool == PenTool.SELECT && (selectedStrokeId != null || selectedTextId != null || selectedImageId != null)) {
                                     val dx = paperPt.x - lastDragPaperPos.x
                                     val dy = paperPt.y - lastDragPaperPos.y
                                     lastDragPaperPos = paperPt
@@ -455,11 +521,8 @@ fun StylusDrawingCanvas(
                     }
                 }
         ) {
-            // 1. طبقة الرسم الموحدة (ورقة الدفتر + القالب + الحبر) بنفس التحويل الدقيق
+            // 1. طبقة خلفية الورقة والقالب (أسفل الصور والرسومات)
             Canvas(modifier = Modifier.fillMaxSize()) {
-                @Suppress("UNUSED_VARIABLE")
-                val renderTick = strokeVersion
-
                 withTransform({
                     translate(left = panOffset.x, top = panOffset.y)
                     scale(scaleX = activeZoom, scaleY = activeZoom, pivot = Offset.Zero)
@@ -499,6 +562,77 @@ fun StylusDrawingCanvas(
                         clipPath(clipShape) {
                             translate(left = paperLeft, top = paperTop) {
                                 drawPageTemplate(template, paperW, paperH)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. طبقة الصور النظيفة بدون أي حواف أو إطارات (تُظهر حدود التحديد والمقبض فقط أثناء التحريك/التحديد)
+            localImages.forEach { img ->
+                val isSelected = activeTool == PenTool.SELECT && selectedImageId == img.id
+                val delta = if (img.id == selectedImageId) activeSelectionDelta else Offset.Zero
+                val sx = ((img.x + delta.x + paperLeft) * activeZoom + panOffset.x).roundToInt()
+                val sy = ((img.y + delta.y + paperTop) * activeZoom + panOffset.y).roundToInt()
+
+                PaperImageAnnotationItem(
+                    item = img,
+                    isSelected = isSelected,
+                    activeZoom = activeZoom,
+                    screenX = sx,
+                    screenY = sy,
+                    onResizeStart = {
+                        isDraggingImageHandle = true
+                        selectedImageId = img.id
+                    },
+                    onResizeDelta = { dragAmount ->
+                        val z = currentZoom.coerceAtLeast(0.2f)
+                        val pxPerDp = currentDensity
+                        localImages = currentLocalImages.map { current ->
+                            if (current.id == img.id) {
+                                current.copy(
+                                    width = (current.width + dragAmount.x / (z * pxPerDp)).coerceIn(60f, 820f),
+                                    height = (current.height + dragAmount.y / (z * pxPerDp)).coerceIn(60f, 820f)
+                                )
+                            } else current
+                        }
+                    },
+                    onResizeEnd = {
+                        isDraggingImageHandle = false
+                        currentOnImageAnnotationsChanged(currentLocalImages)
+                    },
+                    onDelete = {
+                        val updated = currentLocalImages.filterNot { it.id == img.id }
+                        localImages = updated
+                        if (selectedImageId == img.id) selectedImageId = null
+                        currentOnImageAnnotationsChanged(updated)
+                    }
+                )
+            }
+
+            // 3. طبقة الحبر والأشكال فوق الورقة والصور
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                @Suppress("UNUSED_VARIABLE")
+                val renderTick = strokeVersion
+
+                withTransform({
+                    translate(left = panOffset.x, top = panOffset.y)
+                    scale(scaleX = activeZoom, scaleY = activeZoom, pivot = Offset.Zero)
+                }) {
+                    if (!isOverlayMode) {
+                        val clipShape = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    paperLeft,
+                                    paperTop,
+                                    paperLeft + paperW,
+                                    paperTop + paperH,
+                                    CornerRadius(14f, 14f)
+                                )
+                            )
+                        }
+                        clipPath(clipShape) {
+                            translate(left = paperLeft, top = paperTop) {
                                 localStrokes.forEach { stroke ->
                                     val isSel = stroke.id == selectedStrokeId
                                     val extra = if (isSel) activeSelectionDelta else Offset.Zero
@@ -540,7 +674,7 @@ fun StylusDrawingCanvas(
                 }
             }
 
-            // 2. طبقة النصوص المنسقة مربوطة بإحداثيات الورقة الحقيقية (absoluteOffset) وحفظ سريع بدون فقدان حروف
+            // 4. طبقة النصوص المنسقة (تُحجّم بنفس نسبة الورقة بالضبط via graphicsLayer دون أي انزياح عند التكبير والتصغير + تحكم كامل بالحجم والعرض)
             localTexts.forEach { item ->
                 val isSelected = (isTextLayerActive || activeTool == PenTool.SELECT) && selectedTextId == item.id
                 val delta = if (item.id == selectedTextId) activeSelectionDelta else Offset.Zero
@@ -556,11 +690,16 @@ fun StylusDrawingCanvas(
                     screenX = sx,
                     screenY = sy,
                     onSizeMeasured = { textBoxSizesPx[item.id] = it },
-                    onSelect = { selectedTextId = item.id; selectedStrokeId = null },
+                    onSelect = {
+                        selectedTextId = item.id
+                        selectedStrokeId = null
+                        selectedImageId = null
+                    },
                     onDragStart = {
                         isDraggingTextHandle = true
                         selectedTextId = item.id
                         selectedStrokeId = null
+                        selectedImageId = null
                     },
                     onDragDelta = { dragAmount ->
                         val z = currentZoom.coerceAtLeast(0.2f)
@@ -578,6 +717,24 @@ fun StylusDrawingCanvas(
                     onDragEnd = {
                         isDraggingTextHandle = false
                         currentOnTextAnnotationsChanged(currentLocalTexts)
+                    },
+                    onResizeBoxDelta = { dragAmount ->
+                        val z = currentZoom.coerceAtLeast(0.2f)
+                        val dirSign = if (appLayoutDirection == LayoutDirection.Rtl) -1f else 1f
+                        localTexts = currentLocalTexts.map { t ->
+                            if (t.id == item.id) {
+                                t.copy(
+                                    boxWidth = (t.boxWidth + (dragAmount.x * dirSign) / (z * currentDensity)).coerceIn(95f, 640f)
+                                )
+                            } else t
+                        }
+                    },
+                    onUpdateStyle = { transform ->
+                        val updated = currentLocalTexts.map { t ->
+                            if (t.id == item.id) transform(t) else t
+                        }
+                        localTexts = updated
+                        currentOnTextAnnotationsChanged(updated)
                     },
                     onCommitText = { newText ->
                         val updated = currentLocalTexts.map { t ->
@@ -608,7 +765,7 @@ fun StylusDrawingCanvas(
                             .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
+                            IconButtonWithTap(onClick = {
                                 val next = (activeZoom - 0.15f).coerceAtLeast(0.55f)
                                 internalZoom = next
                                 onZoomScaleChange?.invoke(next)
@@ -628,7 +785,7 @@ fun StylusDrawingCanvas(
                                     color = Color(0xFF0F172A)
                                 )
                             }
-                            IconButton(onClick = {
+                            IconButtonWithTap(onClick = {
                                 val next = (activeZoom + 0.15f).coerceAtMost(3.5f)
                                 internalZoom = next
                                 onZoomScaleChange?.invoke(next)
@@ -639,6 +796,123 @@ fun StylusDrawingCanvas(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconButtonWithTap(onClick: () -> Unit, content: @Composable () -> Unit) {
+    androidx.compose.material3.IconButton(onClick = onClick, content = content)
+}
+
+@Composable
+private fun PaperImageAnnotationItem(
+    item: ImageAnnotation,
+    isSelected: Boolean,
+    activeZoom: Float,
+    screenX: Int,
+    screenY: Int,
+    onResizeStart: () -> Unit,
+    onResizeDelta: (Offset) -> Unit,
+    onResizeEnd: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    val latestOnResizeStart by rememberUpdatedState(onResizeStart)
+    val latestOnResizeDelta by rememberUpdatedState(onResizeDelta)
+    val latestOnResizeEnd by rememberUpdatedState(onResizeEnd)
+
+    val imageBitmap by produceState<ImageBitmap?>(initialValue = null, item.uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val bmp: Bitmap? = if (item.uri.startsWith("content://")) {
+                    context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                } else {
+                    val path = if (item.uri.startsWith("file://")) item.uri.removePrefix("file://") else item.uri
+                    BitmapFactory.decodeFile(path)
+                }
+                bmp?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    // الصورة تبقى نظيفة 100% بدون أي إطار أو خلفية، وتظهر علامات التحكم فقط عند تحديدها بأداة التحريك
+    Box(
+        modifier = Modifier
+            .absoluteOffset { IntOffset(screenX, screenY) }
+            .graphicsLayer {
+                scaleX = activeZoom
+                scaleY = activeZoom
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+            .size(item.width.dp, item.height.dp)
+            .then(
+                if (isSelected) {
+                    Modifier.border(1.5.dp, Color(0xFF0284C7), RoundedCornerShape(4.dp))
+                } else Modifier
+            )
+    ) {
+        imageBitmap?.let { bmp ->
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (isSelected) {
+            // زر حذف الصورة المحددة
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-10).dp, y = (-10).dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFDC2626))
+                    .border(1.5.dp, Color.White, CircleShape)
+                    .clickable { onDelete() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "حذف الصورة",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+
+            // مقبض تغيير حجم الصورة
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 10.dp, y = 10.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0284C7))
+                    .border(1.5.dp, Color.White, CircleShape)
+                    .pointerInput(item.id) {
+                        detectDragGestures(
+                            onDragStart = { latestOnResizeStart() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                latestOnResizeDelta(dragAmount)
+                            },
+                            onDragEnd = { latestOnResizeEnd() },
+                            onDragCancel = { latestOnResizeEnd() }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.OpenWith,
+                    contentDescription = "تغيير حجم الصورة",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
             }
         }
     }
@@ -658,6 +932,8 @@ private fun PaperTextAnnotationItem(
     onDragStart: () -> Unit,
     onDragDelta: (Offset) -> Unit,
     onDragEnd: () -> Unit,
+    onResizeBoxDelta: (Offset) -> Unit,
+    onUpdateStyle: ((TextAnnotation) -> TextAnnotation) -> Unit,
     onCommitText: (String) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -670,6 +946,7 @@ private fun PaperTextAnnotationItem(
     val latestOnDragStart by rememberUpdatedState(onDragStart)
     val latestOnDragDelta by rememberUpdatedState(onDragDelta)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnResizeBoxDelta by rememberUpdatedState(onResizeBoxDelta)
 
     // تحديث المسودة فقط عندما لا يكون المستخدم يكتب فيها حالياً لمنع حذف أي حرف أثناء الكتابة السريعة
     LaunchedEffect(item.text) {
@@ -693,124 +970,233 @@ private fun PaperTextAnnotationItem(
         }
     }
 
-    val scaledFontSp = (item.fontSize * activeZoom).coerceIn(8f, 64f).sp
-    val scaledPad = (6f * activeZoom).coerceIn(3f, 14f).dp
-    val scaledMinW = (110f * activeZoom).coerceIn(60f, 360f).dp
-    val scaledMaxW = (320f * activeZoom).coerceIn(160f, 900f).dp
+    val showControls = isTextLayerActive || isSelected
 
-    CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
-        Column(
-            modifier = Modifier
-                .absoluteOffset { IntOffset(screenX, screenY) }
-                .onSizeChanged(onSizeMeasured)
-                .widthIn(min = scaledMinW, max = scaledMaxW)
-                .then(
-                    if (isTextLayerActive || isSelected) {
-                        Modifier
-                            .border(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) Color(0xFF0284C7) else Color(0x660284C7),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .background(Color(0xF2FFFFFF), RoundedCornerShape(10.dp))
-                    } else Modifier
-                )
-                .padding(scaledPad)
-        ) {
-            if (isTextLayerActive) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .padding(bottom = 4.dp)
-                        .pointerInput(item.id) {
-                            detectDragGestures(
-                                onDragStart = { latestOnDragStart() },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    latestOnDragDelta(dragAmount)
-                                },
-                                onDragEnd = { latestOnDragEnd() },
-                                onDragCancel = { latestOnDragEnd() }
-                            )
+    // التحجيم المتناسب عبر graphicsLayer(transformOrigin = 0,0) يطابق تحجيم Canvas الحبر بدقة تامة دون أي انزياح
+    Box(
+        modifier = Modifier
+            .absoluteOffset { IntOffset(screenX, screenY) }
+            .graphicsLayer {
+                scaleX = activeZoom
+                scaleY = activeZoom
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+            Box(
+                modifier = Modifier
+                    .width(item.boxWidth.dp)
+                    .onSizeChanged(onSizeMeasured)
+                    .then(
+                        if (showControls) {
+                            Modifier
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) Color(0xFF0284C7) else Color(0x660284C7),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .background(Color(0xEEFFFFFF), RoundedCornerShape(8.dp))
+                        } else Modifier
+                    )
+                    .padding(6.dp)
+            ) {
+                if (isTextLayerActive) {
+                    BasicTextField(
+                        value = draftText,
+                        onValueChange = { updated ->
+                            onSelect()
+                            draftText = updated
+                        },
+                        cursorBrush = SolidColor(Color(0xFF0284C7)),
+                        textStyle = TextStyle(
+                            color = Color(item.color),
+                            fontSize = item.fontSize.sp,
+                            fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
+                            fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
+                        ),
+                        modifier = Modifier
+                            .width((item.boxWidth - 12f).coerceAtLeast(60f).dp)
+                            .onFocusChanged { focusState ->
+                                val nowFocused = focusState.isFocused
+                                if (nowFocused) onSelect()
+                                if (isFocused && !nowFocused && draftText != latestItemText) {
+                                    latestOnCommit(draftText)
+                                }
+                                isFocused = nowFocused
+                            },
+                        decorationBox = { innerTextField ->
+                            Box {
+                                if (draftText.isEmpty()) {
+                                    Text(
+                                        text = "اكتب ملاحظتك هنا...",
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = item.fontSize.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
                         }
+                    )
+                } else if (draftText.isNotBlank()) {
+                    Text(
+                        text = draftText,
+                        color = Color(item.color),
+                        fontSize = item.fontSize.sp,
+                        fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal,
+                        modifier = Modifier.width((item.boxWidth - 12f).coerceAtLeast(60f).dp)
+                    )
+                }
+
+                // مقبض توسيع/تضييق عرض صندوق النص
+                if (showControls) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 8.dp, y = 8.dp)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0284C7))
+                            .border(1.5.dp, Color.White, CircleShape)
+                            .pointerInput(item.id) {
+                                detectDragGestures(
+                                    onDragStart = { latestOnDragStart() },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        latestOnResizeBoxDelta(dragAmount)
+                                    },
+                                    onDragEnd = { latestOnDragEnd() },
+                                    onDragCancel = { latestOnDragEnd() }
+                                )
+                            }
+                    )
+                }
+            }
+        }
+
+        // شريط أدوات النص العائم فوق المربع (خارج تدفق النص حتى لا يتحرك النص نهائياً بين وضع التعديل والعرض)
+        if (showControls) {
+            val barOffsetY = if (item.y < 42f) 42.dp else (-36).dp
+            CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                Surface(
+                    color = Color(0xFF0F172A),
+                    shape = RoundedCornerShape(8.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(y = barOffsetY)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DragIndicator,
-                            contentDescription = "تحريك النص",
-                            tint = Color(0xFF475569),
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .pointerInput(item.id) {
+                                    detectDragGestures(
+                                        onDragStart = { latestOnDragStart() },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            latestOnDragDelta(dragAmount)
+                                        },
+                                        onDragEnd = { latestOnDragEnd() },
+                                        onDragCancel = { latestOnDragEnd() }
+                                    )
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DragIndicator,
+                                contentDescription = "تحريك النص",
+                                tint = Color(0xFF93C5FD),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text("تحريك", fontSize = 10.sp, color = Color.White)
+                        }
+
+                        // تصغير حجم الخط
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable {
+                                    onSelect()
+                                    onUpdateStyle { it.copy(fontSize = (it.fontSize - 2f).coerceAtLeast(10f)) }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text("A-", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
                         Text(
-                            text = "تحريك",
+                            text = "${item.fontSize.roundToInt()}",
                             fontSize = 10.sp,
-                            color = Color(0xFF64748B)
+                            color = Color(0xFFCBD5E1),
+                            modifier = Modifier.padding(horizontal = 2.dp)
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            isDeleted = true
-                            onDelete()
-                        },
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "حذف",
-                            tint = Color(0xFFDC2626),
-                            modifier = Modifier.size(14.dp)
-                        )
+
+                        // تكبير حجم الخط
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable {
+                                    onSelect()
+                                    onUpdateStyle { it.copy(fontSize = (it.fontSize + 2f).coerceAtMost(72f)) }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text("A+", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
+                        // خط عريض
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (item.isBold) Color(0xFF2563EB) else Color.Transparent)
+                                .clickable {
+                                    onSelect()
+                                    onUpdateStyle { it.copy(isBold = !it.isBold) }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text("B", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+
+                        // خط مائل
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (item.isItalic) Color(0xFF2563EB) else Color.Transparent)
+                                .clickable {
+                                    onSelect()
+                                    onUpdateStyle { it.copy(isItalic = !it.isItalic) }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text("I", fontSize = 11.sp, color = Color.White, fontStyle = FontStyle.Italic)
+                        }
+
+                        // حذف
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable {
+                                    isDeleted = true
+                                    onDelete()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "حذف",
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
-            }
-
-            if (isTextLayerActive) {
-                BasicTextField(
-                    value = draftText,
-                    onValueChange = { updated ->
-                        onSelect()
-                        draftText = updated
-                    },
-                    cursorBrush = SolidColor(Color(0xFF0284C7)),
-                    textStyle = TextStyle(
-                        color = Color(item.color),
-                        fontSize = scaledFontSp,
-                        fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
-                        fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
-                    ),
-                    modifier = Modifier.onFocusChanged { focusState ->
-                        val nowFocused = focusState.isFocused
-                        if (nowFocused) onSelect()
-                        if (isFocused && !nowFocused && draftText != latestItemText) {
-                            latestOnCommit(draftText)
-                        }
-                        isFocused = nowFocused
-                    },
-                    decorationBox = { innerTextField ->
-                        Box {
-                            if (draftText.isEmpty()) {
-                                Text(
-                                    text = "اكتب ملاحظتك هنا...",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = scaledFontSp
-                                )
-                            }
-                            innerTextField()
-                        }
-                    }
-                )
-            } else if (draftText.isNotBlank()) {
-                Text(
-                    text = draftText,
-                    color = Color(item.color),
-                    fontSize = scaledFontSp,
-                    fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (item.isItalic) FontStyle.Italic else FontStyle.Normal
-                )
             }
         }
     }

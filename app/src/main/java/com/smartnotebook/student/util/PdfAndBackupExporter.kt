@@ -4,10 +4,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
@@ -19,6 +21,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.smartnotebook.student.data.local.entity.PageEntity
 import com.smartnotebook.student.data.repository.NotebookBackupPayload
+import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.InkStroke
 import com.smartnotebook.student.ui.canvas.PenTool
 import com.smartnotebook.student.ui.canvas.TextAnnotation
@@ -80,8 +83,19 @@ object PdfAndBackupExporter {
     private fun renderPageOntoCanvas(canvas: Canvas, page: PageEntity, width: Int, height: Int) {
         canvas.drawColor(page.backgroundColor.toInt())
 
+        val images = runCatching { json.decodeFromString<List<ImageAnnotation>>(page.imageData) }.getOrDefault(emptyList())
         val strokes = runCatching { json.decodeFromString<List<InkStroke>>(page.canvasData) }.getOrDefault(emptyList())
         val texts = runCatching { json.decodeFromString<List<TextAnnotation>>(page.textData) }.getOrDefault(emptyList())
+
+        images.forEach { img ->
+            val filePath = if (img.uri.startsWith("file://")) img.uri.removePrefix("file://") else img.uri
+            val bmp = runCatching { BitmapFactory.decodeFile(filePath) }.getOrNull()
+            if (bmp != null) {
+                val dest = RectF(img.x, img.y, img.x + img.width * 2f, img.y + img.height * 2f)
+                canvas.drawBitmap(bmp, null, dest, null)
+                bmp.recycle()
+            }
+        }
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE

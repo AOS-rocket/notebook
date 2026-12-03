@@ -1,9 +1,12 @@
 package com.smartnotebook.student.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInFull
@@ -92,7 +96,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -117,8 +123,10 @@ import androidx.media3.ui.PlayerView
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import com.smartnotebook.student.R
 import com.smartnotebook.student.data.local.entity.VideoType
 import com.smartnotebook.student.data.repository.NotebookRepository
+import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.NotebookPalette
 import com.smartnotebook.student.ui.canvas.PAPER_LEFT
 import com.smartnotebook.student.ui.canvas.PAPER_TOP
@@ -128,6 +136,8 @@ import com.smartnotebook.student.ui.canvas.StylusDrawingCanvas
 import com.smartnotebook.student.ui.canvas.TextAnnotation
 import com.smartnotebook.student.ui.viewmodel.SubjectViewModel
 import com.smartnotebook.student.util.PdfAndBackupExporter
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -152,6 +162,7 @@ fun SubjectScreen(
     val pdfs by viewModel.pdfs.collectAsStateWithLifecycle()
     val videos by viewModel.videos.collectAsStateWithLifecycle()
     val quickNotes by viewModel.quickNotes.collectAsStateWithLifecycle()
+    val historyTick by viewModel.historyTick.collectAsStateWithLifecycle()
 
     var currentPageIdx by remember { mutableIntStateOf(0) }
     var activeTool by remember { mutableStateOf(PenTool.PEN) }
@@ -217,6 +228,29 @@ fun SubjectScreen(
             val name = it.lastPathSegment?.substringAfterLast('/') ?: "فيديو محلي"
             viewModel.addLocalVideo(it.toString(), name, "محاضرات مسجلة")
             showFloatingVideo = true
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val page = currentPage ?: return@rememberLauncherForActivityResult
+        uri?.let { pickedUri ->
+            savePickedImageToInternalStorage(context, pickedUri)?.let { saved ->
+                val currentImages = viewModel.decodeImages(page)
+                val offsetIdx = currentImages.size % 5
+                isTextLayerActive = false
+                activeTool = PenTool.SELECT
+                viewModel.updatePageImages(
+                    page,
+                    currentImages + ImageAnnotation(
+                        id = UUID.randomUUID().toString(),
+                        uri = saved.path,
+                        x = 90f + offsetIdx * 24f,
+                        y = 90f + offsetIdx * 28f,
+                        width = saved.widthDp,
+                        height = saved.heightDp
+                    )
+                )
+            }
         }
     }
 
@@ -412,191 +446,274 @@ fun SubjectScreen(
 
                     HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
 
-                    // السطر 2: جميع أدوات القلم + النص + الفيديو + PDF + التثبيت + التراجع + التكبير + القالب
+                    // السطر 2: أزرار التراجع والإعادة مثبتة دائماً + أدوات القلم والنص والصور والفيديو والـ PDF
+                    @Suppress("UNUSED_VARIABLE")
+                    val canUndoNow = historyTick >= 0 && currentPage != null && viewModel.canUndo(currentPage.id)
+                    val canRedoNow = historyTick >= 0 && currentPage != null && viewModel.canRedo(currentPage.id)
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        StudioLightTool("قلم", activeTool == PenTool.PEN && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.PEN
-                        }
-                        StudioLightTool("رصاص", activeTool == PenTool.PENCIL && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.PENCIL
-                        }
-                        StudioLightTool("تحديد", activeTool == PenTool.HIGHLIGHTER && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.HIGHLIGHTER
-                        }
-                        StudioLightTool("ممحاة", activeTool == PenTool.ERASER && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.ERASER
-                        }
-                        StudioLightTool("خط", activeTool == PenTool.LINE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.LINE
-                        }
-                        StudioLightTool("مربع", activeTool == PenTool.RECTANGLE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.RECTANGLE
-                        }
-                        StudioLightTool("دائرة", activeTool == PenTool.CIRCLE && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.CIRCLE
-                        }
-                        StudioLightTool("سهم", activeTool == PenTool.ARROW && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.ARROW
-                        }
-                        StudioLightTool("تحريك", activeTool == PenTool.SELECT && !isTextLayerActive) {
-                            isTextLayerActive = false; activeTool = PenTool.SELECT
-                        }
-
-                        // تحرير النص + مربع نص + فيديو + PDF + تثبيت الصفحة
-                        StudioLightChip(
-                            label = "تحرير النص",
-                            selected = isTextLayerActive,
-                            activeBg = Color(0xFF0D9488),
-                            icon = Icons.Default.TextFields
+                        // أزرار التراجع والإعادة ظاهرة دائماً دون تمرير جانبي
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            isTextLayerActive = !isTextLayerActive
-                        }
-
-                        if (currentPage != null) {
-                            StudioLightChip(
-                                label = "+ مربع نص",
-                                selected = false,
-                                activeBg = Color(0xFF0D9488),
-                                customBg = Color(0xFFF0FDFA),
-                                customFg = Color(0xFF0F766E),
-                                customBorder = Color(0xFF99F6E4)
+                            Surface(
+                                onClick = { currentPage?.let { viewModel.undo(it) } },
+                                enabled = canUndoNow,
+                                color = if (canUndoNow) Color(0xFFF1F5F9) else Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (canUndoNow) Color(0xFFCBD5E1) else Color(0xFFE2E8F0),
+                                    RoundedCornerShape(8.dp)
+                                )
                             ) {
-                                isTextLayerActive = true
-                                val texts = viewModel.decodeTexts(currentPage)
-                                val offsetIdx = texts.size % 6
-                                viewModel.updatePageTexts(
-                                    currentPage,
-                                    texts + TextAnnotation(
-                                        id = UUID.randomUUID().toString(),
-                                        text = "",
-                                        x = 100f + offsetIdx * 28f,
-                                        y = 100f + offsetIdx * 36f
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = "تراجع",
+                                        tint = if (canUndoNow) Color(0xFF0F172A) else Color(0xFF94A3B8),
+                                        modifier = Modifier.size(15.dp)
                                     )
+                                    Text(
+                                        "تراجع",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (canUndoNow) Color(0xFF0F172A) else Color(0xFF94A3B8)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { currentPage?.let { viewModel.redo(it) } },
+                                enabled = canRedoNow,
+                                color = if (canRedoNow) Color(0xFFF1F5F9) else Color(0xFFF8FAFC),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    if (canRedoNow) Color(0xFFCBD5E1) else Color(0xFFE2E8F0),
+                                    RoundedCornerShape(8.dp)
                                 )
-                            }
-                        }
-
-                        StudioLightChip(
-                            label = "فيديو",
-                            selected = showFloatingVideo,
-                            activeBg = Color(0xFF1D4ED8),
-                            customBg = if (showFloatingVideo) Color(0xFF1D4ED8) else Color(0xFFEFF6FF),
-                            customFg = if (showFloatingVideo) Color.White else Color(0xFF1D4ED8),
-                            customBorder = Color(0xFFBFDBFE),
-                            icon = Icons.Default.PlayCircle
-                        ) {
-                            showFloatingVideo = !showFloatingVideo
-                        }
-
-                        StudioLightChip(
-                            label = "PDF",
-                            selected = showFloatingPdf,
-                            activeBg = Color(0xFFE11D48),
-                            customBg = if (showFloatingPdf) Color(0xFFE11D48) else Color(0xFFFFF1F2),
-                            customFg = if (showFloatingPdf) Color.White else Color(0xFFBE123C),
-                            customBorder = Color(0xFFFECDD3),
-                            icon = Icons.Default.PictureAsPdf
-                        ) {
-                            showFloatingPdf = !showFloatingPdf
-                        }
-
-                        StudioLightChip(
-                            label = if (isPageLocked) "الصفحة مثبتة" else "تثبيت الصفحة",
-                            selected = isPageLocked,
-                            activeBg = Color(0xFFF59E0B),
-                            activeFg = Color(0xFF0F172A),
-                            icon = if (isPageLocked) Icons.Default.Lock else Icons.Default.LockOpen
-                        ) {
-                            isPageLocked = !isPageLocked
-                        }
-
-                        if (currentPage != null) {
-                            IconButton(onClick = { viewModel.undo(currentPage) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "تراجع", tint = Color(0xFF475569), modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { viewModel.redo(currentPage) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "إعادة", tint = Color(0xFF475569), modifier = Modifier.size(18.dp))
-                            }
-
-                            // شريط التكبير والتصغير المدمج
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFF8FAFC))
-                                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 4.dp)
                             ) {
-                                IconButton(
-                                    onClick = { if (!isPageLocked) zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.55f) },
-                                    enabled = !isPageLocked,
-                                    modifier = Modifier.size(28.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Icon(Icons.Default.ZoomOut, contentDescription = "تصغير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Redo,
+                                        contentDescription = "إعادة",
+                                        tint = if (canRedoNow) Color(0xFF0F172A) else Color(0xFF94A3B8),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        "إعادة",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (canRedoNow) Color(0xFF0F172A) else Color(0xFF94A3B8)
+                                    )
                                 }
-                                Text(
-                                    text = "${(zoomScale * 100).roundToInt()}%",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF334155),
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                                IconButton(
-                                    onClick = { if (!isPageLocked) zoomScale = (zoomScale + 0.15f).coerceAtMost(3.5f) },
-                                    enabled = !isPageLocked,
-                                    modifier = Modifier.size(28.dp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StudioLightTool("قلم", activeTool == PenTool.PEN && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.PEN
+                            }
+                            StudioLightTool("رصاص", activeTool == PenTool.PENCIL && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.PENCIL
+                            }
+                            StudioLightTool("تحديد", activeTool == PenTool.HIGHLIGHTER && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.HIGHLIGHTER
+                            }
+                            StudioLightTool("ممحاة", activeTool == PenTool.ERASER && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.ERASER
+                            }
+                            StudioLightTool("خط", activeTool == PenTool.LINE && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.LINE
+                            }
+                            StudioLightTool("مربع", activeTool == PenTool.RECTANGLE && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.RECTANGLE
+                            }
+                            StudioLightTool("دائرة", activeTool == PenTool.CIRCLE && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.CIRCLE
+                            }
+                            StudioLightTool("سهم", activeTool == PenTool.ARROW && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.ARROW
+                            }
+                            StudioLightTool("تحريك", activeTool == PenTool.SELECT && !isTextLayerActive) {
+                                isTextLayerActive = false; activeTool = PenTool.SELECT
+                            }
+
+                            // تحرير النص + مربع نص + صورة نظيفة + فيديو + PDF + تثبيت الصفحة
+                            StudioLightChip(
+                                label = "تحرير النص",
+                                selected = isTextLayerActive,
+                                activeBg = Color(0xFF0D9488),
+                                icon = Icons.Default.TextFields
+                            ) {
+                                isTextLayerActive = !isTextLayerActive
+                            }
+
+                            if (currentPage != null) {
+                                StudioLightChip(
+                                    label = "+ مربع نص",
+                                    selected = false,
+                                    activeBg = Color(0xFF0D9488),
+                                    customBg = Color(0xFFF0FDFA),
+                                    customFg = Color(0xFF0F766E),
+                                    customBorder = Color(0xFF99F6E4)
                                 ) {
-                                    Icon(Icons.Default.ZoomIn, contentDescription = "تكبير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                    isTextLayerActive = true
+                                    val texts = viewModel.decodeTexts(currentPage)
+                                    val offsetIdx = texts.size % 6
+                                    viewModel.updatePageTexts(
+                                        currentPage,
+                                        texts + TextAnnotation(
+                                            id = UUID.randomUUID().toString(),
+                                            text = "",
+                                            x = 100f + offsetIdx * 28f,
+                                            y = 100f + offsetIdx * 36f
+                                        )
+                                    )
                                 }
-                                if (zoomScale != 1f) {
-                                    IconButton(
-                                        onClick = { resetZoomTrigger++ },
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(Icons.Default.Refresh, contentDescription = "ضبط 100%", tint = Color(0xFF475569), modifier = Modifier.size(15.dp))
-                                    }
+
+                                StudioLightChip(
+                                    label = "صورة",
+                                    selected = false,
+                                    activeBg = Color(0xFF0284C7),
+                                    customBg = Color(0xFFF0F9FF),
+                                    customFg = Color(0xFF0369A1),
+                                    customBorder = Color(0xFFBAE6FD),
+                                    icon = Icons.Default.Image
+                                ) {
+                                    imagePicker.launch("image/*")
                                 }
                             }
 
-                            // اختيار قالب الورقة
-                            Box {
-                                val tpl = runCatching { PageTemplate.valueOf(currentPage.templateType) }
-                                    .getOrDefault(PageTemplate.RULED_MARGIN)
-                                Surface(
-                                    onClick = { showTemplateMenu = true },
-                                    color = Color(0xFFF8FAFC),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                            StudioLightChip(
+                                label = "فيديو",
+                                selected = showFloatingVideo,
+                                activeBg = Color(0xFF1D4ED8),
+                                customBg = if (showFloatingVideo) Color(0xFF1D4ED8) else Color(0xFFEFF6FF),
+                                customFg = if (showFloatingVideo) Color.White else Color(0xFF1D4ED8),
+                                customBorder = Color(0xFFBFDBFE),
+                                icon = Icons.Default.PlayCircle
+                            ) {
+                                showFloatingVideo = !showFloatingVideo
+                            }
+
+                            StudioLightChip(
+                                label = "PDF",
+                                selected = showFloatingPdf,
+                                activeBg = Color(0xFFE11D48),
+                                customBg = if (showFloatingPdf) Color(0xFFE11D48) else Color(0xFFFFF1F2),
+                                customFg = if (showFloatingPdf) Color.White else Color(0xFFBE123C),
+                                customBorder = Color(0xFFFECDD3),
+                                icon = Icons.Default.PictureAsPdf
+                            ) {
+                                showFloatingPdf = !showFloatingPdf
+                            }
+
+                            StudioLightChip(
+                                label = if (isPageLocked) "الصفحة مثبتة" else "تثبيت الصفحة",
+                                selected = isPageLocked,
+                                activeBg = Color(0xFFF59E0B),
+                                activeFg = Color(0xFF0F172A),
+                                icon = if (isPageLocked) Icons.Default.Lock else Icons.Default.LockOpen
+                            ) {
+                                isPageLocked = !isPageLocked
+                            }
+
+                            if (currentPage != null) {
+                                // شريط التكبير والتصغير المدمج
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFFF8FAFC))
+                                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    IconButton(
+                                        onClick = { if (!isPageLocked) zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.55f) },
+                                        enabled = !isPageLocked,
+                                        modifier = Modifier.size(28.dp)
                                     ) {
-                                        Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(14.dp))
-                                        Text(tpl.titleAr, fontSize = 12.sp, color = Color(0xFF334155))
-                                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.ZoomOut, contentDescription = "تصغير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(
+                                        text = "${(zoomScale * 100).roundToInt()}%",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF334155),
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { if (!isPageLocked) zoomScale = (zoomScale + 0.15f).coerceAtMost(3.5f) },
+                                        enabled = !isPageLocked,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Default.ZoomIn, contentDescription = "تكبير", tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                    }
+                                    if (zoomScale != 1f) {
+                                        IconButton(
+                                            onClick = { resetZoomTrigger++ },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = "ضبط 100%", tint = Color(0xFF475569), modifier = Modifier.size(15.dp))
+                                        }
                                     }
                                 }
-                                DropdownMenu(
-                                    expanded = showTemplateMenu,
-                                    onDismissRequest = { showTemplateMenu = false }
-                                ) {
-                                    PageTemplate.entries.forEach { itemTpl ->
-                                        DropdownMenuItem(
-                                            text = { Text(itemTpl.titleAr) },
-                                            onClick = {
-                                                viewModel.changePageTemplate(currentPage, itemTpl)
-                                                showTemplateMenu = false
-                                            }
-                                        )
+
+                                // اختيار قالب الورقة
+                                Box {
+                                    val tpl = runCatching { PageTemplate.valueOf(currentPage.templateType) }
+                                        .getOrDefault(PageTemplate.RULED_MARGIN)
+                                    Surface(
+                                        onClick = { showTemplateMenu = true },
+                                        color = Color(0xFFF8FAFC),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Default.GridOn, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(14.dp))
+                                            Text(tpl.titleAr, fontSize = 12.sp, color = Color(0xFF334155))
+                                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showTemplateMenu,
+                                        onDismissRequest = { showTemplateMenu = false }
+                                    ) {
+                                        PageTemplate.entries.forEach { itemTpl ->
+                                            DropdownMenuItem(
+                                                text = { Text(itemTpl.titleAr) },
+                                                onClick = {
+                                                    viewModel.changePageTemplate(currentPage, itemTpl)
+                                                    showTemplateMenu = false
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -684,6 +801,7 @@ fun SubjectScreen(
                             StylusDrawingCanvas(
                                 strokes = viewModel.decodeStrokes(currentPage),
                                 textAnnotations = viewModel.decodeTexts(currentPage),
+                                imageAnnotations = viewModel.decodeImages(currentPage),
                                 template = template,
                                 backgroundColor = currentPage.backgroundColor,
                                 activeTool = activeTool,
@@ -700,13 +818,14 @@ fun SubjectScreen(
                                 resetZoomTrigger = resetZoomTrigger,
                                 onStrokesChanged = { viewModel.updatePageStrokes(currentPage, it) },
                                 onTextAnnotationsChanged = { viewModel.updatePageTexts(currentPage, it) },
+                                onImageAnnotationsChanged = { viewModel.updatePageImages(currentPage, it) },
                                 onViewportTransformChanged = { _, pan -> pagePanOffset = pan }
                             )
                         }
                     }
                 }
 
-                // نافذة الفيديو العائمة (عند القفل تلتصق بالورقة وتكبر وتصغر وتتحرك معها مثل sticky note)
+                // نافذة الفيديو العائمة (عند القفل تلتصق بالورقة وتتحجم بالتساوي عبر graphicsLayer حتى لا تغطي الأزرار الفيديو عند التصغير)
                 if (showFloatingVideo) {
                     val displayVideoX = if (isVideoLocked) {
                         (lockedVideoPaperX + PAPER_LEFT) * zoomScale + pagePanOffset.x
@@ -714,19 +833,27 @@ fun SubjectScreen(
                     val displayVideoY = if (isVideoLocked) {
                         (lockedVideoPaperY + PAPER_TOP) * zoomScale + pagePanOffset.y
                     } else videoY
-                    val displayVideoW = if (isVideoLocked) {
-                        with(density) { (lockedVideoPaperW * zoomScale).toDp() }.coerceAtLeast(110.dp)
+                    val baseVideoW = if (isVideoLocked) {
+                        with(density) { lockedVideoPaperW.toDp() }.coerceAtLeast(180.dp)
                     } else videoW.dp
-                    val displayVideoH = if (isVideoLocked) {
-                        with(density) { (lockedVideoPaperH * zoomScale).toDp() }.coerceAtLeast(80.dp)
+                    val baseVideoH = if (isVideoLocked) {
+                        with(density) { lockedVideoPaperH.toDp() }.coerceAtLeast(130.dp)
                     } else videoH.dp
-                    val headerScale = if (isVideoLocked) zoomScale.coerceIn(0.68f, 1.25f) else 1f
-                    val iconBtnSize = (26f * headerScale).coerceAtLeast(20f).dp
+                    val iconBtnSize = 26.dp
 
                     Box(
                         modifier = Modifier
                             .absoluteOffset { IntOffset(displayVideoX.roundToInt(), displayVideoY.roundToInt()) }
-                            .size(displayVideoW, displayVideoH)
+                            .then(
+                                if (isVideoLocked) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = zoomScale
+                                        scaleY = zoomScale
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                } else Modifier
+                            )
+                            .size(baseVideoW, baseVideoH)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color.Black)
                             .then(
@@ -741,7 +868,7 @@ fun SubjectScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(Color(0xDD0F172A))
-                                        .padding(horizontal = (6f * headerScale).dp, vertical = (2f * headerScale).dp),
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -769,12 +896,12 @@ fun SubjectScreen(
                                             imageVector = Icons.Default.DragIndicator,
                                             contentDescription = "تحريك",
                                             tint = if (isVideoLocked) Color(0xFFFBBF24) else Color.White,
-                                            modifier = Modifier.size((18f * headerScale).dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = activeVideo?.title ?: "فيديو المحاضرة",
                                             color = Color.White,
-                                            fontSize = (11f * headerScale).sp,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(horizontal = 4.dp)
@@ -789,7 +916,20 @@ fun SubjectScreen(
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                             modifier = Modifier.defaultMinSize(minWidth = 24.dp, minHeight = iconBtnSize)
                                         ) {
-                                            Text("+", color = Color.White, fontSize = (13f * headerScale).sp)
+                                            Text("+", color = Color.White, fontSize = 13.sp)
+                                        }
+                                        if (activeVideo != null) {
+                                            IconButton(
+                                                onClick = { onOpenVideo(activeVideo.id) },
+                                                modifier = Modifier.size(iconBtnSize)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.OpenInFull,
+                                                    contentDescription = "ملء الشاشة",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = {
@@ -825,7 +965,7 @@ fun SubjectScreen(
                                                 if (isVideoLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                                                 contentDescription = "تثبيت على الورقة",
                                                 tint = if (isVideoLocked) Color(0xFFFBBF24) else Color.White,
-                                                modifier = Modifier.size((16f * headerScale).dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                         IconButton(
@@ -836,7 +976,7 @@ fun SubjectScreen(
                                                 Icons.Default.VisibilityOff,
                                                 contentDescription = "إخفاء",
                                                 tint = Color.White,
-                                                modifier = Modifier.size((16f * headerScale).dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
@@ -875,7 +1015,15 @@ fun SubjectScreen(
                                                 onDispose { exo.release() }
                                             }
                                             AndroidView(
-                                                factory = { ctx -> PlayerView(ctx).apply { player = exo } },
+                                                factory = { ctx ->
+                                                    (LayoutInflater.from(ctx).inflate(
+                                                        R.layout.texture_player_view,
+                                                        null,
+                                                        false
+                                                    ) as PlayerView).apply {
+                                                        player = exo
+                                                    }
+                                                },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -909,7 +1057,7 @@ fun SubjectScreen(
                     }
                 }
 
-                // نافذة الـ PDF العائمة بالتمرير المستمر (تتحول إلى ملصق على الورقة عند القفل)
+                // نافذة الـ PDF العائمة بالتمرير المستمر (عند القفل تتحجم بسلاسة عبر graphicsLayer لتبقى الصفحات واضحة حتى مع التصغير)
                 if (showFloatingPdf) {
                     val displayPdfX = if (isPdfLocked) {
                         (lockedPdfPaperX + PAPER_LEFT) * zoomScale + pagePanOffset.x
@@ -917,14 +1065,13 @@ fun SubjectScreen(
                     val displayPdfY = if (isPdfLocked) {
                         (lockedPdfPaperY + PAPER_TOP) * zoomScale + pagePanOffset.y
                     } else pdfY
-                    val displayPdfW = if (isPdfLocked) {
-                        with(density) { (lockedPdfPaperW * zoomScale).toDp() }.coerceAtLeast(120.dp)
+                    val basePdfW = if (isPdfLocked) {
+                        with(density) { lockedPdfPaperW.toDp() }.coerceAtLeast(200.dp)
                     } else pdfW.dp
-                    val displayPdfH = if (isPdfLocked) {
-                        with(density) { (lockedPdfPaperH * zoomScale).toDp() }.coerceAtLeast(100.dp)
+                    val basePdfH = if (isPdfLocked) {
+                        with(density) { lockedPdfPaperH.toDp() }.coerceAtLeast(160.dp)
                     } else pdfH.dp
-                    val headerScale = if (isPdfLocked) zoomScale.coerceIn(0.68f, 1.25f) else 1f
-                    val iconBtnSize = (26f * headerScale).coerceAtLeast(20f).dp
+                    val iconBtnSize = 26.dp
 
                     val floatingRendererHolder = remember(activePdf?.uri) {
                         val uriStr = activePdf?.uri ?: return@remember null
@@ -949,7 +1096,16 @@ fun SubjectScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .absoluteOffset { IntOffset(displayPdfX.roundToInt(), displayPdfY.roundToInt()) }
-                            .size(displayPdfW, displayPdfH)
+                            .then(
+                                if (isPdfLocked) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = zoomScale
+                                        scaleY = zoomScale
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                } else Modifier
+                            )
+                            .size(basePdfW, basePdfH)
                             .border(
                                 width = if (isPdfLocked) 1.5.dp else 1.dp,
                                 color = if (isPdfLocked) Color(0xFFFBBF24) else Color(0xFFCBD5E1),
@@ -963,7 +1119,7 @@ fun SubjectScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(Color(0xFF0F172A))
-                                            .padding(horizontal = (6f * headerScale).dp, vertical = (2f * headerScale).dp),
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -991,12 +1147,12 @@ fun SubjectScreen(
                                                 imageVector = Icons.Default.DragIndicator,
                                                 contentDescription = "تحريك",
                                                 tint = if (isPdfLocked) Color(0xFFFBBF24) else Color.White,
-                                                modifier = Modifier.size((18f * headerScale).dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                             Text(
                                                 text = activePdf?.name ?: "ملزمة PDF",
                                                 color = Color.White,
-                                                fontSize = (11f * headerScale).sp,
+                                                fontSize = 11.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -1011,7 +1167,7 @@ fun SubjectScreen(
                                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                                 modifier = Modifier.defaultMinSize(minWidth = 28.dp, minHeight = iconBtnSize)
                                             ) {
-                                                Text("+PDF", color = Color.White, fontSize = (10f * headerScale).sp)
+                                                Text("+PDF", color = Color.White, fontSize = 10.sp)
                                             }
                                             if (activePdf != null) {
                                                 IconButton(
@@ -1022,7 +1178,7 @@ fun SubjectScreen(
                                                         Icons.Default.OpenInFull,
                                                         contentDescription = "ملء الشاشة",
                                                         tint = Color.White,
-                                                        modifier = Modifier.size((15f * headerScale).dp)
+                                                        modifier = Modifier.size(15.dp)
                                                     )
                                                 }
                                             }
@@ -1060,7 +1216,7 @@ fun SubjectScreen(
                                                     if (isPdfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                                                     contentDescription = "تثبيت على الورقة",
                                                     tint = if (isPdfLocked) Color(0xFFFBBF24) else Color.White,
-                                                    modifier = Modifier.size((16f * headerScale).dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                             IconButton(
@@ -1071,7 +1227,7 @@ fun SubjectScreen(
                                                     Icons.Default.VisibilityOff,
                                                     contentDescription = "إخفاء",
                                                     tint = Color.White,
-                                                    modifier = Modifier.size((16f * headerScale).dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
@@ -1341,4 +1497,47 @@ private fun StudioLightChip(
             )
         }
     }
+}
+
+private data class SavedPickedImage(
+    val path: String,
+    val widthDp: Float,
+    val heightDp: Float
+)
+
+private fun savePickedImageToInternalStorage(context: Context, uri: Uri): SavedPickedImage? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (maxSide / sample > 1800) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        } ?: return null
+
+        val dir = File(context.filesDir, "page_images").apply { mkdirs() }
+        val usePng = decoded.hasAlpha()
+        val ext = if (usePng) "png" else "jpg"
+        val outFile = File(dir, "img_${UUID.randomUUID()}.$ext")
+        FileOutputStream(outFile).use { fos ->
+            decoded.compress(
+                if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
+                92,
+                fos
+            )
+        }
+        val w = decoded.width.coerceAtLeast(1)
+        val h = decoded.height.coerceAtLeast(1)
+        decoded.recycle()
+
+        val displayW = 260f
+        val displayH = (displayW * h / w.toFloat()).coerceIn(80f, 460f)
+        SavedPickedImage(outFile.absolutePath, displayW, displayH)
+    }.getOrNull()
 }

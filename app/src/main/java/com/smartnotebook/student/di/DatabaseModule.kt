@@ -2,6 +2,8 @@ package com.smartnotebook.student.di
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.smartnotebook.student.data.local.SmartNotebookDatabase
 import com.smartnotebook.student.data.local.dao.NotebookDao
 import com.smartnotebook.student.data.local.dao.PageDao
@@ -21,6 +23,12 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    private val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE pages ADD COLUMN imageData TEXT NOT NULL DEFAULT '[]'")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): SmartNotebookDatabase =
@@ -29,6 +37,7 @@ object DatabaseModule {
             SmartNotebookDatabase::class.java,
             "smart_student_notebook.db"
         )
+            .addMigrations(MIGRATION_1_2)
             .fallbackToDestructiveMigration()
             .build()
 

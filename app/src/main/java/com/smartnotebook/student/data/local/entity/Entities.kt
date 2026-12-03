@@ -121,6 +121,7 @@ data class PageEntity(
     val backgroundColor: Long = 0xFFFFFFFF,
     val canvasData: String = "[]", // بيانات الرسم بالقلم بصيغة JSON Paths
     val textData: String = "[]", // طبقة النصوص المنسقة بصيغة JSON
+    val imageData: String = "[]", // الصور المضافة على الورقة بدون حواف بصيغة JSON
     val recognizedText: String = "", // ناتج التعرف الضوئي على خط اليد للبحث السريع
     val createdAt: Long = System.currentTimeMillis()
 )

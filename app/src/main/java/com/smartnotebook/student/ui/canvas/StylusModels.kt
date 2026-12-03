@@ -52,9 +52,20 @@ data class TextAnnotation(
     val x: Float,
     val y: Float,
     val fontSize: Float = 18f,
+    val boxWidth: Float = 240f,
     val color: Long = 0xFF0F172A,
     val isBold: Boolean = false,
     val isItalic: Boolean = false
+)
+
+@Serializable
+data class ImageAnnotation(
+    val id: String,
+    val uri: String,
+    val x: Float,
+    val y: Float,
+    val width: Float = 260f,
+    val height: Float = 200f
 )
 
 // لوحة الألوان الـ 16 المنسقة للرسم والملاحظات

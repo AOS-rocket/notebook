@@ -1,6 +1,12 @@
 package com.smartnotebook.student.ui.screens
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smartnotebook.student.ui.canvas.ImageAnnotation
 import com.smartnotebook.student.ui.canvas.NotebookPalette
 import com.smartnotebook.student.ui.canvas.PageTemplate
 import com.smartnotebook.student.ui.canvas.PenTool
@@ -65,6 +72,8 @@ import com.smartnotebook.student.ui.canvas.TextAnnotation
 import com.smartnotebook.student.ui.theme.SmartNotebookTheme
 import com.smartnotebook.student.ui.viewmodel.NotebookEditorViewModel
 import com.smartnotebook.student.util.PdfAndBackupExporter
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 // محرر الدفتر اللانهائي المتكامل لقلم Xiaomi Smart Pen: طبقة نص + طبقة رسم + 7 قوالب + تصدير PDF/PNG
@@ -89,6 +98,27 @@ fun NotebookEditorScreen(
 
     val safeIndex = currentPageIdx.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val currentPage = pages.getOrNull(safeIndex)
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val page = currentPage ?: return@rememberLauncherForActivityResult
+        uri?.let { picked ->
+            saveEditorPickedImage(context, picked)?.let { (path, wDp, hDp) ->
+                val imgs = viewModel.decodeImages(page)
+                isTextLayerActive = false
+                activeTool = PenTool.SELECT
+                viewModel.updatePageImages(
+                    page,
+                    imgs + ImageAnnotation(
+                        id = UUID.randomUUID().toString(),
+                        uri = path,
+                        x = 90f + (imgs.size % 5) * 24f,
+                        y = 90f + (imgs.size % 5) * 28f,
+                        width = wDp,
+                        height = hDp
+                    )
+                )
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -206,6 +236,9 @@ fun NotebookEditorScreen(
                                     )
                                 )
                             }
+                            ToolChip("+ صورة", false) {
+                                imagePicker.launch("image/*")
+                            }
                         }
 
                         ToolChip(if (isPageLocked) "الصفحة مثبتة" else "تثبيت الصفحة", isPageLocked) {
@@ -269,6 +302,7 @@ fun NotebookEditorScreen(
                     StylusDrawingCanvas(
                         strokes = viewModel.decodeStrokes(page),
                         textAnnotations = viewModel.decodeTexts(page),
+                        imageAnnotations = viewModel.decodeImages(page),
                         template = template,
                         backgroundColor = page.backgroundColor,
                         activeTool = activeTool,
@@ -280,7 +314,8 @@ fun NotebookEditorScreen(
                         isTextLayerActive = isTextLayerActive,
                         isPageLocked = isPageLocked,
                         onStrokesChanged = { viewModel.updatePageStrokes(page, it) },
-                        onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) }
+                        onTextAnnotationsChanged = { viewModel.updatePageTexts(page, it) },
+                        onImageAnnotationsChanged = { viewModel.updatePageImages(page, it) }
                     )
                 }
             }
@@ -324,4 +359,28 @@ fun NotebookEditorPreview() {
             onTextAnnotationsChanged = {}
         )
     }
+}
+
+private fun saveEditorPickedImage(context: Context, uri: Uri): Triple<String, Float, Float>? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (maxSide / sample > 1800) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        val dir = File(context.filesDir, "page_images").apply { mkdirs() }
+        val usePng = decoded.hasAlpha()
+        val outFile = File(dir, "img_${UUID.randomUUID()}.${if (usePng) "png" else "jpg"}")
+        FileOutputStream(outFile).use { fos ->
+            decoded.compress(if (usePng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, fos)
+        }
+        val w = decoded.width.coerceAtLeast(1)
+        val h = decoded.height.coerceAtLeast(1)
+        decoded.recycle()
+        Triple(outFile.absolutePath, 260f, (260f * h / w.toFloat()).coerceIn(80f, 460f))
+    }.getOrNull()
 }
